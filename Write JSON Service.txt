@@ -1,0 +1,116 @@
+using Newtonsoft.Json.Linq;
+internal final class ARGInventoryPricesService
+{
+    public ARGInventoryPricesResponse getInventPrice(ARGInventoryPricesRequest _request)
+    {
+        ARGInventoryPricesResponse response = new ARGInventoryPricesResponse();
+
+        try
+        {
+            changecompany (_request.parmDataAreaId())
+            {
+                str result;
+                
+                result = this.getResults(_request.parmCustAccount(), _request.parmInventLocationId());
+
+                response.parmDebugMessage(result);
+                response.parmSuccess(true);                                   
+            }
+        }
+        catch(Exception::CLRError)
+        {
+            System.Exception interopException = CLRInterop::getLastException();
+            response.parmSuccess(false);
+            response.parmErrorMessage(interopException.ToString());
+        }
+        return response;
+    }
+
+    public str getResults(CustAccount _custAccount, InventLocationId _inventLocationId)
+    {
+        boolean         success = false;
+        str             errorMessage, errorMessageCode, json, result;
+        InventTable     inventTable;
+        InventLocation  inventLocation;
+        InventDim       inventDim;
+        InventSum       inventSum;
+        JArray      itemArray = new JArray();
+
+        System.IO.StringWriter          stringWriter;
+        Newtonsoft.Json.JsonTextWriter  jsonWriter;
+
+        stringWriter    = new System.IO.StringWriter();
+        jsonWriter      = new Newtonsoft.Json.JsonTextWriter(stringWriter);
+        
+        try
+        {                 
+            while select inventTable
+            join inventSum
+                where inventSum.ItemId == inventTable.ItemId
+            join inventDim
+                where inventSum.InventDimId == inventDim.inventDimId
+                && inventDim.InventLocationId == _inventLocationId
+                && inventDim.inventDimId != ''
+            {
+                real availPhys = inventSum.AvailPhysical;
+                real price = this.findTradeAgreementPrice(inventTable.ItemId, inventDim, availPhys, _custAccount);
+                
+                JObject itemObject = new JObject();
+        
+                itemObject.Add("sku", inventTable.ItemId);
+                itemObject.Add("nags", inventTable.NameAlias);
+                itemObject.Add("price", price == 0 ? inventTable.salesPcsPrice() : price);
+                itemObject.Add("currency", CustTable::find(_custAccount).Currency);
+                JObject stockInfo = new JObject();
+                stockInfo.Add("source_code", inventLocation.InventLocationId);
+                stockInfo.Add("quantity", availPhys);
+                stockInfo.Add("status", (availPhys > 0 ? '1' : '0'));
+                stockInfo.Add("name",inventLocation.Name);
+                stockInfo.Add("source_status",(inventLocation.Manual == true ? 'false' : 'true'));
+                itemObject.Add("stock_info", stockInfo);
+                itemObject.Add("status", inventLocation.RecId != 0 ? '200' : '404');
+                itemObject.Add("error", inventLocation.RecId != 0 ? 'false' : 'Stock not found');
+
+                itemArray.Add(itemObject);
+            }
+
+            success = true;
+            result = itemArray.ToString();
+        }
+        catch (Exception::Error)
+        {
+            errorMessage = 'Caught an exception';
+        }
+
+        return result;
+    }
+
+    public Price findTradeAgreementPrice(ItemId _itemId, InventDim _inventDim, Qty _qty, CustAccount _custAccount)
+    {
+        PriceDiscParameters priceDiscParameters;
+        PriceDisc           priceDisc;
+        Price               price;
+        CustTable           custTable = CustTable::find(_custAccount);
+    
+        // Construct parameters for the search
+        priceDiscParameters = PriceDiscParameters::construct();
+        priceDiscParameters.parmModuleType(ModuleInventPurchSales::Sales);
+        priceDiscParameters.parmItemId(_itemId);
+        priceDiscParameters.parmInventDim(_inventDim);
+        priceDiscParameters.parmPriceDiscDate(systemDateGet());
+        priceDiscParameters.parmQty(_qty);
+        priceDiscParameters.parmAccountNum(custTable.AccountNum);
+        priceDiscParameters.parmCurrencyCode(custTable.Currency);
+    
+        // Find the price using the PriceDisc class
+        priceDisc = PriceDisc::newFromPriceDiscParameters(priceDiscParameters);
+    
+        if (priceDisc.findPrice(custTable.PriceGroup))
+        {
+            price = priceDisc.price();
+        }
+    
+        return price;
+    }
+
+}

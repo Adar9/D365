@@ -1,0 +1,44 @@
+internal final class ARGPostalCode_Form_EventHandler
+{
+    [FormControlEventHandler(formControlStr(ARGPostalCode,ARGPostalCodeV2_Warehouse), FormControlEventType::Lookup)]
+    public static void ARGPostalCode_Warehouse_OnLookup(FormControl sender, FormControlEventArgs e)
+    {
+        FormStringControl   callingControl = sender as FormStringControl;
+        Query               query = new Query();
+        QueryBuildDataSource qbds;
+        SysTableLookup      sysTableLookup;
+        
+        qbds = query.addDataSource(tableNum(InventLocation));
+        qbds.addSortField(fieldNum(InventLocation, InventLocationId));
+    
+        sysTableLookup = SysTableLookup::newParameters(tableNum(InventLocation), callingControl);
+        sysTableLookup.parmQuery(query);
+       
+        sysTableLookup.addLookupfield(fieldNum(InventLocation, InventLocationId));
+        sysTableLookup.addLookupfield(fieldNum(InventLocation, Name));
+    
+        sysTableLookup.performFormLookup();
+    }
+
+    [FormControlEventHandler(formControlStr(ARGPostalCode, ARGPostalCodeV2_PostalCode), FormControlEventType::Lookup)]
+    public static void ARGPostalCodeV2_PostalCode_OnLookup(FormControl sender, FormControlEventArgs e)
+    {
+        FormStringControl   callingControl = sender as FormStringControl;
+        Query               query = new Query();
+        QueryBuildDataSource qbds;
+        SysTableLookup      sysTableLookup;
+    
+        qbds = query.addDataSource(tableNum(LogisticsAddressZipCode));
+        qbds.addSortField(fieldNum(LogisticsAddressZipCode, ZipCode));
+    
+        qbds.addRange(fieldNum(LogisticsAddressZipCode, CountryRegionId)).value(queryValue('USA'));
+    
+        sysTableLookup = SysTableLookup::newParameters(tableNum(LogisticsAddressZipCode), callingControl);
+        sysTableLookup.parmQuery(query);
+    
+        sysTableLookup.addLookupfield(fieldNum(LogisticsAddressZipCode, ZipCode));
+
+        sysTableLookup.performFormLookup();
+    }
+
+}

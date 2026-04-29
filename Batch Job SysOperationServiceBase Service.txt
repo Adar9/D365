@@ -1,0 +1,91 @@
+class ARGRenewCouponService extends SysOperationServiceBase
+{
+    public void processRecords(ARGRenewCouponContract _contract)
+    {
+        RetailTransactionTable          retailTransactionTable;
+        RetailTransactionDiscountTrans  retailTransactionDiscountTrans;
+        RetailCouponCodeTable           retailCouponCodeTable;
+        RetailCoupon                    retailCoupon;
+        NumberSeq                       numberSeq;
+        RetailDiscountCodeId            discountCode;
+        RetailCouponNumber              couponNumber;
+        SalesTable                      salesTable;
+        str                             message;
+
+        int minutesBatch = _contract.parmMinutes();
+
+        while select salesTable
+            where salesTable.SalesStatus == SalesStatus::Canceled
+            && salesTable.ModifiedDateTime >= DateTimeUtil::addMinutes(DateTimeUtil::getSystemDateTime(), -minutesBatch)
+        {
+            try
+            {
+                select firstonly DiscountCode from retailTransactionDiscountTrans
+                join retailTransactionTable
+                    where retailTransactionDiscountTrans.StoreId == retailTransactionTable.store
+                        && retailTransactionDiscountTrans.TerminalId == retailTransactionTable.terminal
+                        && retailTransactionDiscountTrans.TransactionId == retailTransactionTable.transactionId
+                        && retailTransactionTable.salesOrderId == salesTable.SalesId;
+
+                discountCode = retailTransactionDiscountTrans.DiscountCode;
+
+                if(discountCode)
+                {
+                    select * from retailCouponCodeTable
+                    where retailCouponCodeTable.CouponCode == discountCode;
+
+                    couponNumber = retailCouponCodeTable.CouponNumber;
+                    
+                    RetailCouponCodeTable::updateCouponCodeStatus(couponNumber, RetailCouponStatus::Inactive);
+
+                    ttsbegin;
+
+                    select forupdate retailCoupon
+                    where retailCoupon.CouponNumber == couponNumber;
+
+                    retailCoupon.Status = RetailCouponStatus::Inactive;
+                    retailCoupon.update();
+            
+                    ttscommit;
+
+                    ttsbegin;
+
+                    select forupdate retailCouponCodeTable
+                    where retailCouponCodeTable.CouponCode == discountCode;
+            
+                    retailCouponCodeTable.delete();
+
+                    ttscommit;
+            
+                    retailCouponCodeTable.clear();
+                    retailCouponCodeTable.initValue();
+
+                    retailCouponCodeTable.CouponCodeId = numberSeq::newGetNum(RetailParameters::numRefCouponCodeId()).num();
+                    retailCouponCodeTable.CouponCode = discountCode;
+                    retailCouponCodeTable.CouponNumber = couponNumber;
+                    retailCouponCodeTable.ValidFrom = systemDateGet();
+                    retailCouponCodeTable.insert();
+
+                    RetailCouponCodeTable::updateCouponCodeStatus(couponNumber, RetailCouponStatus::Active);
+
+                    ttsbegin;
+
+                    select forupdate retailCoupon
+                        where retailCoupon.CouponNumber == couponNumber;
+
+                    retailCoupon.Status = RetailCouponStatus::Active;
+                    retailCoupon.update();
+            
+                    ttscommit;
+                }
+            }
+            catch (Exception::Error)
+            {
+                message = 'Caught an exception';
+            
+                ARGLogTable::insertRecord(salesTable.TableId, salesTable.RecId, message);
+            }
+        }
+    }
+
+}

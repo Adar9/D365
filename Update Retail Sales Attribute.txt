@@ -1,0 +1,14 @@
+internal final class ARGFillAllSOAttributeOrderStatus
+{
+    public static void main(Args args)
+    {
+        ARGSalesTable argSalesTable;
+
+        while select argSalesTable
+        {
+            ARGUpdateSalesOrderAttribute::updateRetailSalesAttribute(argSalesTable.SalesId, 'ARG order status',
+                argSalesTable.OrderStatus,0.0);
+        }
+    }
+
+}

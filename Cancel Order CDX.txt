@@ -1,0 +1,31 @@
+[ExtensionOf(classStr(RetailTransactionServiceEx))]
+final class ARGCancelOrder_Extension
+{
+    public static container cancelOrder(SalesId _salesId)
+    {
+        SalesTable  salesTable = SalesTable::find(_salesId);
+        str         message;
+        boolean     success = false;
+        
+        try
+        {
+            SalesUpdateRemain::cancelRemainderOnOpenSalesLines(salesTable);
+
+            message = strFmt("The sales order %1 was canceled", _salesId);
+            success = true;
+
+            ARGLogTable::insertRecord(salesTable.TableId, salesTable.RecId, message);
+            
+            
+        }
+        catch (Exception::Error)
+        {
+            message = 'Caught an exception';
+            
+            ARGLogTable::insertRecord(salesTable.TableId, salesTable.RecId, message);
+        }
+        
+        return [success, message, _salesId];
+    }
+
+}

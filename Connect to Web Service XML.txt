@@ -1,0 +1,671 @@
+class ARGSendToSAP_SO
+{   
+    #define.MaxRetryAttempts(6)
+    str responseXml;
+    boolean withoutSapDelivery = false;
+    boolean executedInBatch = false;
+    str deliveryZoneCode;
+    public str main(SalesTable _salesTable, boolean _executedInBatch, str _deliveryZoneCode)
+    {
+        str soapEnvelope, responseType;
+        SalesId salesId = _salesTable.SalesId;
+        str orderNumber, deliveryNumber;
+        str type;
+        str errorMessage, errorMessageCode;
+        int fromLine = infolog.line();
+        boolean success = false;
+        str sapOrderId;
+        ARGSalesOrderQueue argSalesOrderQueue = ArgSalesOrderQueue::find(_salesTable.SalesId);        
+        executedInBatch = _executedInBatch;
+        deliveryZoneCode = _deliveryZoneCode;
+
+        try
+        {   
+
+            type = 'SAP';
+            
+            if (!argSalesOrderQueue)
+            {
+                this.updateQueueTable(_salesTable.SalesId, ARG_StatusSOQueue::Processing, '', '',type,'',false);
+            }
+
+            soapEnvelope = this.getSoapEnvelope(_salesTable);
+            info(soapEnvelope);
+
+            responseXml = this.requestToSAP(soapEnvelope,_salesTable.SalesId);
+
+            sapOrderId = this.processSAPResponse(responseXml, type, salesId,soapEnvelope);   
+            
+        }        
+        catch (Exception::Error)
+        {
+            errorMessage += RetailTransactionServiceUtilities::getInfologMessages(fromLine);   
+            error(errorMessage);
+            Error("Catch 500");
+        }        
+        
+        return sapOrderId;
+    }
+
+    public void insertSalesOrderQueueRecord(SalesId _salesId, ARG_StatusSOQueue _statusQueue, str _sapNote, str _custNotified = 'Not notified')
+    {
+        ARGSalesOrderQueue argSalesOrderQueue;
+ 
+        argSalesOrderQueue.clear();
+        argSalesOrderQueue.SalesId = _salesId;
+        argSalesOrderQueue.Status = _statusQueue;
+        argSalesOrderQueue.Customer = _custNotified;
+        argSalesOrderQueue.Type = 'SAP';
+        argSalesOrderQueue.SAPNote = _sapNote;
+        argSalesOrderQueue.insert();
+    }
+
+    public str processSAPResponse(str _responseXml, str _type, SalesId _salesId, str _soapEnvelope)
+    {        
+        str responseType;
+        str orderNumber, deliveryNumber, errorMSg;
+        str sapOrderId='';
+        str sapNote = '';
+
+        if (_responseXml)
+        {
+            responseType = this.extractResponseType(_responseXml);
+            
+            if (responseType == 'S')
+            {
+                container result = this.extractOrderAndDelivery(_responseXml);
+                orderNumber = conPeek(result, 1);
+                deliveryNumber = conPeek(result, 2);
+                
+                if (!orderNumber && !deliveryNumber)
+                {   
+                    errorMSg = strFmt("There's no SAP response data to process for order %1. Review the excecution log.", _salesId);
+                    this.updateQueueTable(_salesId, ARG_StatusSOQueue::Error, _soapEnvelope, _responseXml, _type, errorMSg,false);
+
+                    if (!executedInBatch)
+                    {
+                        this.insertSalesOrderQueueRecord(_salesId, ARG_StatusSOQueue::Error, errorMSg);
+                    }
+                    error(errorMSg);
+                }
+
+                sapOrderId = this.updateARGSalesTableSAPData(_salesId, orderNumber, deliveryNumber);
+                this.updateQueueTable(_salesId, ARG_StatusSOQueue::Done, _soapEnvelope, _responseXml, _type,'',false);
+                this.insertSalesOrderQueueRecord(_salesId, ARG_StatusSOQueue::Created,sapNote);
+            } 
+            else
+            {
+                errorMSg = this.extractResponseMessage(_responseXml);
+                this.updateQueueTable(_salesId, ARG_StatusSOQueue::Error, _soapEnvelope, _responseXml, _type, errorMSg,false);
+
+                if (!executedInBatch)
+                {
+                    this.insertSalesOrderQueueRecord(_salesId, ARG_StatusSOQueue::Error, errorMSg);
+                }
+
+                error(strFmt('The send to SAP api call failed providing the next response: %1. Please contact your system administrator to address the issue.', errorMSg));
+                sapOrderId = this.updateARGSalesTableSAPData(_salesId, orderNumber, deliveryNumber);
+            }            
+        }
+        else
+        {
+            sapOrderId = this.updateARGSalesTableSAPData(_salesId, orderNumber, deliveryNumber);
+            errorMSg = strFmt("There's no SAP response data to process for order %1. Review the excecution log.", _salesId);
+            this.updateQueueTable(_salesId, ARG_StatusSOQueue::Error, _soapEnvelope, _responseXml, _type, errorMSg,false);
+
+            if (!executedInBatch)
+            {
+                this.insertSalesOrderQueueRecord(_salesId, ARG_StatusSOQueue::Error, errorMSg);
+            }
+            error(errorMSg);
+        }
+        return sapOrderId;
+    }
+
+    public str extractResponseType(str xmlResponse)
+    {
+        str response = '';        
+    
+        System.Text.RegularExpressions.Regex regexOrder = new System.Text.RegularExpressions.Regex(@'<type>(.*?)</type>');
+        System.Text.RegularExpressions.Match matchOrder = regexOrder.Match(xmlResponse);
+    
+        if (matchOrder.Success)
+        {
+            response = matchOrder.Groups.get_Item(1).get_Value();            
+        }
+        return response;
+    }
+
+    public str extractResponseMessage(str xmlResponse)
+    {
+        str response = '';
+    
+        System.Text.RegularExpressions.Regex regexOrder = new System.Text.RegularExpressions.Regex(@'</type><message>(.*?)</message>');
+        System.Text.RegularExpressions.Match matchOrder = regexOrder.Match(xmlResponse);
+    
+        if (matchOrder.Success)
+        {
+            response = matchOrder.Groups.get_Item(1).get_Value();
+        }
+        return response;
+    }
+
+    public container extractOrderAndDelivery(str xmlResponse)
+    {
+        str orderNumber = '';
+        str deliveryNumber = '';
+    
+        System.Text.RegularExpressions.Regex regexOrder = new System.Text.RegularExpressions.Regex(@'Order (\d+)');
+        System.Text.RegularExpressions.Match matchOrder = regexOrder.Match(xmlResponse);
+    
+        if (matchOrder.Success)
+        {
+            orderNumber = matchOrder.Groups.get_Item(1).get_Value();
+        }
+        else
+        {
+            regexOrder = new System.Text.RegularExpressions.Regex(@'</type><message>(.*?)</message>');
+            matchOrder = regexOrder.Match(xmlResponse);
+
+            if (matchOrder.Success)
+            {
+                orderNumber = matchOrder.Groups.get_Item(1).get_Value();
+                orderNumber = strRem(orderNumber,' ');
+            }
+        }
+    
+        System.Text.RegularExpressions.Regex regexDelivery = new System.Text.RegularExpressions.Regex(@'delivery (\d+)');
+        System.Text.RegularExpressions.Match matchDelivery = regexDelivery.Match(xmlResponse);
+    
+        if (matchDelivery.Success)
+        {
+            deliveryNumber = matchDelivery.Groups.get_Item(1).get_Value();
+        }
+    
+        return [orderNumber, deliveryNumber];
+    }
+
+    public str updateARGSalesTableSAPData(SalesId _salesId, str _orderNumber, str _deliveryNumber)
+    {
+        ARGSalesTable argSalesTable;
+        str sapOrderNumber='';
+        str sapNote = '';
+
+        try
+        {
+            select firstonly forupdate argSalesTable
+                where argSalesTable.SalesId == _salesId;
+        
+            if (argSalesTable)
+            {
+                if (_orderNumber && _deliveryNumber)
+                {
+                    argSalesTable.OrderStatus = "Created";                    
+                    sapOrderNumber = _orderNumber;
+                    ARGUpdateSalesOrderAttribute::updateRetailSalesAttribute(_salesId,'ARG order status','Created',0.0);
+                    Info(strFmt('Order %1 sent to SAP successfully',_salesId));
+                }
+                else
+                {
+                    if (_orderNumber && !_deliveryNumber)
+                    {   
+                        withoutSapDelivery = true;
+                        argSalesTable.OrderStatus = "Without delivery in SAP";
+                        sapNote = strFmt('E-Commerce order %1 has been successfully created, but the delivery could not be generated.',_orderNumber);
+
+                        if (!executedInBatch)
+                        {
+                            this.insertSalesOrderQueueRecord(_salesId, ARG_StatusSOQueue::WithoutSAPDelivery,sapNote);
+                        }
+
+                        ARGUpdateSalesOrderAttribute::updateRetailSalesAttribute(_salesId,'ARG order status','Without delivery in SAP',0.0);
+                        sapOrderNumber = _orderNumber;
+                        Warning(strFmt('Order %1 sent to SAP successfully. No SAP Delivery Id came from response.',_salesId));
+                    }
+                    else
+                    {
+                        if (!_orderNumber && !_deliveryNumber)
+                        {   
+                            argSalesTable.OrderStatus = "Error";                            
+                            ARGUpdateSalesOrderAttribute::updateRetailSalesAttribute(_salesId,'ARG order status','Error',0.0);
+                        }
+                    }
+                }
+                ttsbegin;
+                argSalesTable.SapOrderNum = _orderNumber;
+                argSalesTable.SapDeliveryId = _deliveryNumber;                
+                argSalesTable.doUpdate();
+                ttscommit;
+            }
+            else        
+            {
+                throw Exception::Info;
+            }
+        }
+        catch(Exception::Info)
+        {
+           Info(strFmt("Record %1 doesn't exist",_salesId));
+        }
+        return sapOrderNumber;
+    }
+
+    private str requestToSAP(str _soapEnvelope, SalesId _salesId)
+    {
+        System.Net.HttpWebRequest   httpRequest;
+        System.Net.HttpWebResponse  httpResponse;
+        System.IO.StreamReader      streamReader;
+        System.Text.Encoding        utf8 = System.Text.Encoding::UTF8;
+        str                         serviceUrl, username, password, hostUrl, orderEndpoint;
+        str                         authInfo, authBase64;
+        CLRObject                   clrObj;
+
+        System.Exception ex;
+        System.Net.WebHeaderCollection headers;
+        System.IO.Stream        stream;
+        System.IO.StreamWriter  streamWriter;
+        RetailParameters        retailParameters = RetailParameters::find();
+
+        new InteropPermission(InteropKind::ClrInterop).assert();
+       
+        System.Exception lastException;        
+        boolean success = false;
+        str sapNote;
+        
+            
+        try
+        {
+            if (retailParameters.ARGSAPMock)
+            {
+                hostUrl = KeyVaultCertificateHelper::getManualSecretValue(KeyVaultCertificateTable::findByName(ARGSapAPIConstants::MockSapHostUrl).RecId);
+            }
+            else
+            {
+                hostUrl = KeyVaultCertificateHelper::getManualSecretValue(KeyVaultCertificateTable::findByName(ARGSapAPIConstants::SapHostUrl).RecId);
+            }
+            orderEndpoint = KeyVaultCertificateHelper::getManualSecretValue(KeyVaultCertificateTable::findByName(ARGSapAPIConstants::SapOrderEndpoint).RecId);
+            serviceUrl = hostUrl + orderEndpoint;
+            username   = KeyVaultCertificateHelper::getManualSecretValue(KeyVaultCertificateTable::findByName(ARGSapAPIConstants::SapUserName).RecId);
+            password   = KeyVaultCertificateHelper::getManualSecretValue(KeyVaultCertificateTable::findByName(ARGSapAPIConstants::SapPassword).RecId);
+
+            info("httpRequest variable assigning started");
+
+            clrObj = System.Net.WebRequest::Create(serviceUrl);
+
+            httpRequest = clrObj;
+            httpRequest.set_Method("POST");
+            httpRequest.set_ContentType("text/xml; charset=utf-8");
+            httpRequest.set_Accept("text/xml; charset=utf-8");
+
+            authInfo = username + ":" + password;
+            authBase64 = System.Convert::ToBase64String(utf8.GetBytes(authInfo));
+
+            httpRequest.get_Headers().Add(ARGSapAPIConstants::Authorization, ARGSapAPIConstants::Basic + ' ' + authBase64);
+
+            info("About to perfom GetRequestStream method for streamWriter variable");
+            streamWriter = new System.IO.StreamWriter(httpRequest.GetRequestStream());
+            streamWriter.Write(_soapEnvelope);
+            info("Request payload written in streamWriter variable");
+            streamWriter.Flush();
+            streamWriter.Close();
+
+            sapNote = "Try to send to SAP";
+            if (!executedInBatch)
+            {
+                this.insertSalesOrderQueueRecord(_salesId, ARG_StatusSOQueue::SendingToSap,sapNote);
+            }
+            info("About to perform Get Response from SAP");
+            httpResponse = httpRequest.GetResponse();
+            streamReader = new System.IO.StreamReader(httpResponse.GetResponseStream());
+            responseXml = streamReader.ReadToEnd();
+
+
+            streamReader.Close();
+            httpResponse.Close();
+            success = true;
+            info("Request successful");
+                
+        }
+        catch (Exception::CLRError)
+        {   
+            Error("Request error");
+            lastException = ClrInterop::getLastException();
+                
+            if (lastException)
+            {
+                System.Net.WebException webEx = lastException as System.Net.WebException;
+                    
+                if (webEx != null)
+                {
+                    if (webEx.get_Response() != null)
+                    {
+                        System.Net.HttpWebResponse errorResponse = webEx.get_Response();
+                        int statusCode = System.Convert::ToInt32(errorResponse.get_StatusCode());
+                        warning(strFmt("Status Code: %1", statusCode));
+                        this.updateQueueTable(_salesId, ARG_StatusSOQueue::Error, _soapEnvelope, '','SAP',strFmt("Status Code: %1", statusCode),false);
+
+                    }
+                }                
+                else
+                {                    
+                    this.updateQueueTable(_salesId, ARG_StatusSOQueue::Error, _soapEnvelope, '','SAP',lastException.get_Message(),false);
+
+                    if (!executedInBatch)
+                    {
+                        this.insertSalesOrderQueueRecord(_salesId, ARG_StatusSOQueue::Error, lastException.get_Message());
+                    }
+                }
+            }
+            
+        }
+        catch (Exception::Error)
+        {
+            Error("Request error2");
+            ex = CLRInterop::getLastException();            
+            this.updateQueueTable(_salesId, ARG_StatusSOQueue::Error, _soapEnvelope, '','SAP', ex.Message,false);
+
+            if (!executedInBatch)
+            {
+                this.insertSalesOrderQueueRecord(_salesId, ARG_StatusSOQueue::Error,  ex.Message);
+            }
+        }
+            
+        if (!success)
+        {
+            Error("Request error3");
+            throw error("HTTP request failed. Review execution log.");
+        }
+        
+        return responseXML;
+    }
+
+    private str getSoapEnvelope(SalesTable _salesTable)
+    {
+        str payment, shippingCost, itemsNode, access_token;
+        
+        Map attrMap;
+        System.Text.StringBuilder soapEnvelope;
+        ARGSalesTable   argSalesTable;        
+        str docType;
+
+        argSalesTable = ARGSalesTable::find(_salesTable.SalesId);
+        payment                     = _salesTable.Payment == 'CreditCard' ? '3' : '';                
+        itemsNode                   = this.ItemsNode(_salesTable);
+        docType                     = (argSalesTable.HasEditedPrice == NoYes::Yes) ? "Z003" : "Z000";
+
+        soapEnvelope = new System.Text.StringBuilder();
+
+        soapEnvelope.Append(strFmt('<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:urn="urn:dynamic:sap:ecommerce:orders"> '));        
+        soapEnvelope.Append(strFmt('<soapenv:Header/> '));
+        soapEnvelope.Append(strFmt('<soapenv:Body> '));
+        soapEnvelope.Append(strFmt('<urn:MT_DYNAMIC_ORDER> '));
+        soapEnvelope.Append(strFmt('<header> '));
+        soapEnvelope.Append(strFmt('<doc_type>%1</doc_type> ',docType));
+        soapEnvelope.Append(strFmt('<sales_org>1821</sales_org> '));
+        soapEnvelope.Append(strFmt('<distr_chan>10</distr_chan> '));
+        soapEnvelope.Append(strFmt('<division>50</division> '));
+        soapEnvelope.Append(strFmt('<sales_grp/> '));
+        soapEnvelope.Append(strFmt('<sales_off>1821</sales_off> '));
+        soapEnvelope.Append(strFmt('<purch_no_c>%1</purch_no_c> ',_salesTable.salesId));
+        soapEnvelope.Append(strFmt('<ref_doc_l/> '));
+        soapEnvelope.Append(strFmt('<ass_number/> '));
+        soapEnvelope.Append(strFmt('<exrate_fi/> '));
+        soapEnvelope.Append(strFmt('<rec_point/> '));
+        soapEnvelope.Append(strFmt('<currency>USD</currency> '));
+        soapEnvelope.Append(strFmt('<ref_doc_l_long/> '));
+        soapEnvelope.Append(strFmt('<vgbel/> '));
+        soapEnvelope.Append(strFmt('<name/> '));
+        soapEnvelope.Append(strFmt('<pymt_meth>%1</pymt_meth> ',payment));
+        soapEnvelope.Append(strFmt('<conditions> '));
+        soapEnvelope.Append(strFmt('<cond_type1>ZEC1</cond_type1> '));
+        soapEnvelope.Append(strFmt('<cond_value1>-%1</cond_value1> ',num2str(argSalesTable.Discount, 1, 2, 1, 0)));
+        soapEnvelope.Append(strFmt('<cond_type2>Z307</cond_type2> '));
+        soapEnvelope.Append(strFmt('<cond_value2>%1</cond_value2> ',num2str(argSalesTable.shippingChargeAmount, 1, 2, 1, 0)));
+        soapEnvelope.Append(strFmt('<cond_type3>ZFRT</cond_type3> '));
+        soapEnvelope.Append(strFmt('<cond_value3>%1</cond_value3> ',num2str(argSalesTable.taxOnShippingCharge, 1, 2, 1, 0)));
+        soapEnvelope.Append(strFmt('<cond_type4/> '));
+        soapEnvelope.Append(strFmt('<cond_value4/> '));
+        soapEnvelope.Append(strFmt('</conditions> '));
+        soapEnvelope.Append(strFmt('</header> %1',itemsNode));
+        soapEnvelope.Append(strFmt('</urn:MT_DYNAMIC_ORDER> '));
+        soapEnvelope.Append(strFmt('</soapenv:Body> '));
+        soapEnvelope.Append(strFmt('</soapenv:Envelope>'));
+
+        return soapEnvelope.ToString();
+
+    }
+
+    private str ItemsNode(SalesTable _salesTable)
+    {
+        str                         poNumber;
+        DirPartyName                knownAs;
+        LogisticsDescription        addressDescription;  
+        LogisticsPostalAddress      postalAddress;      
+        TaxAmountCur                taxAmountCur;
+        SalesLine                   salesLine;
+        System.Text.StringBuilder   nodes;
+        str itemType;
+        real unitPrice;        
+        real salesQty;  
+        real taxAmountPerLine;
+        str zipCode;
+        str deliveryZone;
+        
+        salesQty = SalesTable_Extension::ItemQuantityTotals(_salesTable);
+
+        nodes = new System.Text.StringBuilder();
+        
+        while select salesLine where salesLine.SalesId == _salesTable.SalesId
+        {
+            knownAs             = DirPartyTable::findRec(CustTable::find(salesLine.CustAccount).Party).KnownAs;
+            addressDescription  = LogisticsLocation::find(salesLine.deliveryAddress().Location).Description;
+            zipCode             = salesLine.deliveryAddress().ZipCode;            
+            poNumber            = this.getPONumber(salesLine.SalesId);
+            deliveryZone        = this.getDeliveryZone(deliveryZoneCode,zipCode);
+            itemType            = (salesLine.ARGSalesLineAmount > 0) ? 'Z003' : 'Z000';
+            unitPrice           = ((salesLine.ARGSalesPrice > 0) ? salesLine.ARGSalesPrice : salesLine.SalesPrice);
+            taxAmountPerLine    = salesLine.ARGSalesPrice * (salesLine.ARGPercentSalesTax /100);
+
+
+            nodes.Append(strFmt('<items>',''));
+            nodes.Append(strFmt('<itm_number>%1</itm_number>',itemType));
+            nodes.Append(strFmt('<material>%1</material>',salesLine.ItemId));
+            nodes.Append(strFmt('<batch/><plant/><store_loc/>',''));
+            nodes.Append(strFmt('<target_qty>%1</target_qty>',num2str(salesLine.SalesQty, 1, 2, 1, 0)));
+            nodes.Append(strFmt('<target_qu/><partn_role>%1</partn_role>','AG'));
+            nodes.Append(strFmt('<partn_numb>%1</partn_numb>',knownAs));
+            nodes.Append(strFmt('<partn_role1>%1</partn_role1>','WE'));
+            nodes.Append(strFmt('<partn_numb1>%1</partn_numb1>',addressDescription));
+            nodes.Append(strFmt('<partn_role2>%1</partn_role2>','RE'));
+            nodes.Append(strFmt('<partn_numb2>%1</partn_numb2>',knownAs));
+            nodes.Append(strFmt('<street/><cond_st_no/><cond_count/>',''));
+            nodes.Append(strFmt('<cond_type1>%1</cond_type1>','Z003'));
+            nodes.Append(strFmt('<cond_value1>%1</cond_value1>',num2str(unitPrice, 1, 2, 1, 0)));
+            nodes.Append(strFmt('<cond_type2>%1</cond_type2>','ZTAX'));
+            nodes.Append(strFmt('<cond_value2>%1</cond_value2>',num2str(taxAmountPerLine, 1, 2, 1, 0)));
+            nodes.Append(strFmt('<cond_type3/><cond_value3/><currency/><cond_unit/>',''));
+            nodes.Append(strFmt('<ponumber>%1</ponumber>',poNumber));
+            nodes.Append(strFmt('<route>%1</route>',deliveryZone));
+            nodes.Append(strFmt('</items>',''));            
+
+        }
+        return nodes.ToString();
+    }
+
+    private str getPONumber(SalesId _salesId)
+    {
+        ARGSalesTable argSalesTable = ARGSalesTable::find(_salesId);
+
+        if (argSalesTable)
+        {
+            return argSalesTable.PONumber;
+        }
+        else
+        {
+            return '';
+        }
+    }
+
+    private str getTransactionId(SalesId _salesId)
+    {
+        ARGSalesTable argSalesTable = ARGSalesTable::find(_salesId);
+
+        if (argSalesTable)
+        {
+            return argSalesTable.TransactionId;
+        }
+        else
+        {
+            return '';
+        }
+    }
+
+    private str getShippingCost(DlvModeId _dlvModeId)
+    {
+        MarkupAutoTable markupAutoTable;
+        MarkupAutoLine  markupAutoLine;
+        DlvMode         dlvMode;
+
+        select dlvMode where dlvMode.Code == _dlvModeId;
+
+        select firstonly markupAutoLine
+                where markupAutoLine.MarkupCode == dlvMode.MarkupGroup;
+
+        return strFmt("%1", markupAutoLine.Value);
+    }
+
+    private str getDiscount(SalesId _salesId)
+    {
+        SalesLine       salesLine;
+        SalesLineDisc   salesLineDisc = 0;
+
+
+        while select salesLine where salesLine.SalesId == _salesId
+        {
+            salesLineDisc += salesLine.LineDisc;
+        }
+
+        return strFmt("%1", salesLineDisc);
+    }
+
+    private str getDeliveryZone(str _deliveryZonCode, str _postalCode)
+    {
+        ARGPostalCodeV2   argPostalCode;
+        str deliveryZone = '';
+
+        select firstonly argPostalCode
+            where argPostalCode.Code == _deliveryZonCode
+            && argPostalCode.PostalCode == _postalCode;
+
+        if (argPostalCode)
+        {
+            deliveryZone = argPostalCode.DeliveryZone;
+        }
+
+        return deliveryZone;
+    }
+
+    public void updateQueueTable(SalesId _salesId, ARG_StatusSOQueue _Status, str _request, str _xmlResponse, str _type, str _errorMSg, boolean _email)
+    {
+        ARGSalesOrderQueueIT salesOrderQueue;
+        str sapNote = '';
+
+        select salesOrderQueue where salesOrderQueue.SalesId == _salesId && salesOrderQueue.Type == _type;
+
+        if (!salesOrderQueue)
+        {
+            ttsbegin;
+            salesOrderQueue.SalesId = _salesId;
+            salesOrderQueue.Type = _type;
+            salesOrderQueue.insert();
+            ttscommit;
+        }
+        
+        ttsbegin;
+
+        salesOrderQueue.clear();
+
+        if(_Status == ARG_StatusSOQueue::Processing)
+        {
+            select forupdate salesOrderQueue
+            where salesOrderQueue.SalesId == _salesId && salesOrderQueue.Type == _type;
+            
+            if (salesOrderQueue)
+            {
+                salesOrderQueue.Status = _Status;
+                salesOrderQueue.Attempts = 0;
+                salesOrderQueue.update();
+            }
+        }
+        else
+        {
+            if (_Status == ARG_StatusSOQueue::Error && !_email)
+            {
+                select forupdate salesOrderQueue
+                    where salesOrderQueue.SalesId == _salesId && salesOrderQueue.Type == _type;
+
+                if (salesOrderQueue)
+                {
+                    salesOrderQueue.Status          = _Status;
+                    salesOrderQueue.Attempts        += 1;
+                    salesOrderQueue.Request         = _request;                
+                    salesOrderQueue.XmlResponse     = _xmlResponse;
+                    salesOrderQueue.ErrorMessage    = _errorMSg;
+                    salesOrderQueue.Type = _type;
+
+                    if (#MaxRetryAttempts == salesOrderQueue.Attempts)
+                    {
+                        ARGSendEmail::sendData(salesOrderQueue);
+                    }
+
+                    salesOrderQueue.update();
+
+                }
+            }
+            else
+            {
+                if (_Status == ARG_StatusSOQueue::Error && _email)
+                {
+                    select forupdate salesOrderQueue
+                    where salesOrderQueue.SalesId == _salesId && salesOrderQueue.Type == _type;
+
+                    if (salesOrderQueue)
+                    {
+                        salesOrderQueue.Status          = _Status;
+                        salesOrderQueue.ErrorMessage    = _errorMSg;
+                        salesOrderQueue.Type = _type;
+                        salesOrderQueue.update();
+
+                    }
+                }
+                else
+                {
+                    if (_Status == ARG_StatusSOQueue::Done)
+                    {
+                        select forupdate salesOrderQueue
+                        where salesOrderQueue.SalesId == _salesId && salesOrderQueue.Type == _type;;
+
+                        if (salesOrderQueue)
+                        {
+                            if (withoutSapDelivery)
+                            {
+                                salesOrderQueue.Status          = ARG_StatusSOQueue::WithoutSAPDelivery;
+                            }
+                            else
+                            {
+                                salesOrderQueue.Status          = ARG_StatusSOQueue::Created;
+                            }
+                            salesOrderQueue.Request         = _request;
+                            salesOrderQueue.XmlResponse     = _xmlResponse;
+                            salesOrderQueue.ErrorMessage    = '';
+                            salesOrderQueue.Type = _type;                                                                                    
+                            salesOrderQueue.update();
+                        }
+                    }
+                }
+            }
+        }
+
+        ttscommit;
+    }
+
+}

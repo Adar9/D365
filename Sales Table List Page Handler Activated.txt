@@ -1,0 +1,53 @@
+class ARGSalesTableListPage_Form_Handler
+{
+/// <summary>
+    ///
+    /// </summary>
+    /// <param name="sender"></param>
+    /// <param name="e"></param>
+    [FormEventHandler(formStr(SalesTableListPage), FormEventType::Activated)]
+    public static void SalesTableListPage_OnActivated(xFormRun sender, FormEventArgs e)
+    {
+        ARGSalesTable                   argSalesTable;
+        RetailSalesTableInstanceValue   retailSalesTableInstanceValue;
+        EcoResAttributeValue            ecoResAttributeValue;
+        EcoResValue                     ecoResValue;
+        EcoResTextValue                 ecoResTextValue;
+        int                             counter = 0;
+        FormDataSource  salesTable_DS = sender.dataSource(formDataSourceStr(SalesTableListPage, SalesTable));
+        ttsbegin;
+        while select forupdate argSalesTable
+            where argSalesTable.DlvMode == '9am'
+                && argSalesTable.NextDay == ''
+        {
+            retailSalesTableInstanceValue = RetailSalesTableInstanceValue::findBySalesTable(argSalesTable.SalesId, argSalesTable.DataAreaId);
+        
+            if(retailSalesTableInstanceValue.RecId)
+            {
+                select firstonly TextValue from ecoResTextValue
+                join ecoResValue
+                    where ecoResTextValue.RecId == ecoResValue.RecId
+                join ecoResAttributeValue
+                    where ecoResAttributeValue.Value == ecoResValue.RecId
+                        && ecoResAttributeValue.InstanceValue == retailSalesTableInstanceValue.RecId;
+                if(ecoResTextValue.TextValue == 'true')
+                {
+                    argSalesTable.NextDay = 'Next day';
+                    argSalesTable.update();
+                    counter++;
+                }
+                
+            }
+        }
+        ttscommit;
+        if(counter > 0)
+        {
+            salesTable_DS.research(true);
+            salesTable_DS.refresh();
+        }
+            
+        
+    }
+}
+
+    

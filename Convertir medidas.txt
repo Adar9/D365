@@ -1,0 +1,15 @@
+public static ProdQty convertFromProduct(RecId _product, ProdQty _qty, str _symbolProduct)
+{
+    RecId fromSymbol, toSymbol;
+    
+    fromSymbol  = UnitOfMeasure::findBySymbol(_symbolProduct).RecId;
+    toSymbol    = UnitOfMeasure::findBySymbol('lt').RecId;
+
+    UnitOfMeasureConverter_Product  unitConverter = UnitOfMeasureConverter_Product::construct();
+    unitConverter.parmProduct(_product);
+    unitConverter.parmFromUnitOfMeasure(fromSymbol);
+    unitConverter.parmToUnitOfMeasure(toSymbol);
+    unitConverter.parmRoundAbsoluteValue(NoYes::No);
+    unitConverter.parmApplyRounding(NoYes::No);
+    return unitConverter.convertValue(_qty);
+}

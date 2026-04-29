@@ -1,0 +1,21 @@
+internal final class ARGSalesOrderTableEventHandler
+{  
+     
+    [DataEventHandler(tableStr(ARGSalesTable), DataEventType::Updated)]
+    public static void ARGSalesTable_onUpdated(Common _sender, DataEventArgs _e)
+    {
+        ARGSalesTable argSalesTable = _sender as ARGSalesTable;
+        ARGSalesTable argSalesTableOrig = argSalesTable.orig();
+        ARGSalesOrderQueue argSalesOrderQueue;
+        ARGSendToSAP_SO sendToSAP = new ARGSendToSAP_SO();
+        str sapNote = '';
+        
+        if (subStr(argSalesTable.SalesId, 1, 4) != 'MGTO' && argSalesTable.OrderStatus == 'Invoiced'
+            && argSalesTableOrig.OrderStatus != 'Invoiced')  
+        {
+            sapNote = "The order has been Invoiced.";
+            sendToSAP.insertSalesOrderQueueRecord(argSalesTable.SalesId, ARG_StatusSOQueue::Invoiced,sapNote);
+        }
+    }
+
+}

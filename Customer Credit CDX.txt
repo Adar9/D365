@@ -1,0 +1,52 @@
+[ExtensionOf(classStr(RetailTransactionServiceEx))]
+final class ARGCustCreditService_extension
+{
+    public static container CustCredit(AccountNum _accountNum)
+    {
+        boolean     success = false;
+        str         errorMessage, errorMessageCode;
+        int         fromLine;
+        container   result;
+
+        fromLine = infolog.line();
+
+        try
+        {
+            if(_accountNum)
+            {
+                CustTable custTable = CustTable::find(_accountNum); 
+
+                if (custTable) // true when RecId != 0
+                {
+                    success = true;
+
+                    result  = [["AvailableCredit", custTable.ARGAvailableCredit]
+                        ,["CreditBalance", custTable.ARGCreditBalance]
+                        ,["CreditLimit", custTable.ARGCreditLimit]];
+                }
+                else
+                {
+                    success = false;
+                    errorMessage = "Customer account not found";
+                }
+            }
+            else
+            {
+                success = false;
+                errorMessage = "Customer account is empty";
+            }
+        }
+        catch (Exception::Error)
+        {
+            errorMessage = RetailTransactionServiceUtilities::getInfologMessages(fromLine);
+        }
+
+        if (!success)
+        {
+            errorMessageCode = RetailTransactionServiceUtilities::getErrorCode(errorMessage);
+        }
+        
+        return [success, errorMessageCode + ': ' + errorMessage, result];
+    }
+
+}

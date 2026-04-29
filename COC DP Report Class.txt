@@ -1,0 +1,23 @@
+[ExtensionOf(classStr(PurchPurchaseOrderDP))]
+final class PurchPurchaseOrderDP_GBX_Extension
+{
+    protected PurchPurchaseOrderTmp initializeOrderLine(
+        PurchPurchaseOrderHeader                    _purchaseOrderHeader,
+        boolean                                     _highlightUpdated,
+        PurchPurchaseOrderDPOrderLineQuerySelection _orderLineSelection)
+    {
+ 
+        PurchPurchaseOrderTmp purchPurchaseOrderTmp = next initializeOrderLine(_purchaseOrderHeader, _highlightUpdated, _orderLineSelection);
+
+        InventTable inventTable = InventTable::find(purchPurchaseOrderTmp.ItemId);
+        VendFormletterParameters    vendFormLetterParameters_gbx = VendFormletterParameters::find();
+        
+        if(vendFormLetterParameters_gbx.GbxIncludeDrawingRevision)
+        {
+            purchPurchaseOrderTmp.GbxRevisionAX =  'Rev ' + inventTable.BS_Revision;
+        }
+
+        return purchPurchaseOrderTmp;
+    }
+
+}

@@ -1,0 +1,84 @@
+internal final class ARGSendEmail
+{
+  
+    public static void sendData(ARGSalesOrderQueueIT _argSalesOrderQueue)
+    {
+        System.Net.HttpWebRequest   httpRequest;
+        System.Net.HttpWebResponse  httpResponse;
+        System.IO.StreamWriter streamWriter;
+        System.IO.StreamReader streamReader;
+        str url;
+        str jsonPayload;
+        str responseText;
+        System.Exception ex;
+        CLRObject clrObj;
+        container data;   
+        ARGSendToSAP_SO sendToSAP = new ARGSendToSAP_SO();
+        
+        try
+        {
+            url = KeyVaultCertificateHelper::getManualSecretValue(KeyVaultCertificateTable::findByName(ARGSapAPIConstants::TriggerErrorFlow).RecId);
+                     
+            
+            jsonPayload = strFmt('{"OrderID": "%1", "RetryNum": "%2", "DateTime": "%3", "ErrorDetail": "%4 - %5"}',
+                                _argSalesOrderQueue.SalesId, _argSalesOrderQueue.Attempts, _argSalesOrderQueue.ModifiedDateTime, _argSalesOrderQueue.Type, _argSalesOrderQueue.ErrorMessage);
+
+            clrObj = System.Net.WebRequest::Create(url);
+                        
+            httpRequest = clrObj;
+            httpRequest.set_Method(ARGSapAPIConstants::POST);
+            httpRequest.set_ContentType(ARGSapAPIConstants::applicationJson);
+            
+            streamWriter = new System.IO.StreamWriter(httpRequest.GetRequestStream());
+            streamWriter.Write(jsonPayload);
+            streamWriter.Flush();
+            streamWriter.Close();
+            
+            httpResponse = httpRequest.GetResponse();
+            streamReader = new System.IO.StreamReader(httpResponse.GetResponseStream());
+            responseText = streamReader.ReadToEnd();
+            streamReader.Close();
+            httpResponse.Close();
+
+            if (responseText)
+            {
+                data = ARGSendEmail::parseResponseToContainer(responseText);
+            }
+        }
+        catch (ex)
+        {
+            sendToSAP.updateQueueTable(_argSalesOrderQueue.SalesId, ARG_StatusSOQueue::Error, jsonPayload, responseText,'OnTime',ex.get_Message(),true);
+        }
+    }
+
+    public static container parseResponseToContainer(str jsonResponse)
+    {
+        System.Web.Script.Serialization.JavaScriptSerializer serializer;
+        System.Collections.Generic.Dictionary<str, System.Object> responseDict;
+        
+        str status = '';
+        str statusText = '';       
+        
+        try
+        {
+            serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
+            System.Object obj = serializer.DeserializeObject(jsonResponse);
+            responseDict = obj;
+            
+            
+            if (responseDict.ContainsKey('status') && responseDict.get_Item('status') != null)
+                status = responseDict.get_Item('status').ToString();
+            
+            if (responseDict.ContainsKey('statusText') && responseDict.get_Item('statusText') != null)
+                statusText = responseDict.get_Item('statusText').ToString();
+            
+        }
+        catch (Exception::CLRError)
+        {
+            error(strFmt("Error parsing JSON: %1", AifUtil::getClrErrorMessage()));
+        }
+        
+        return [status, statusText];
+    }
+
+}

@@ -1,0 +1,16 @@
+[DataContractAttribute]
+class ARGRenewCouponContract
+{
+    private int minutesBatch;
+
+    [DataMember,
+    SysOperationLabel(literalStr("@ARGVitro_Label:AV0004")),
+    SysOperationHelpText(literalStr("@ARGVitro_Label:AV0005")),
+    SysOperationDisplayOrder('1')]
+    public int parmMinutes(int _minutes = minutesBatch)
+    {
+        minutesBatch = _minutes;
+        return minutesBatch;
+    }
+
+}

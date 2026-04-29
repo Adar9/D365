@@ -1,0 +1,36 @@
+[ExtensionOf(tableStr(SalesLine))]
+final class SalesLine_GBRXCustomizations_Extension
+{
+    public display str displayProdRoutes()
+    {
+        RouteVersion    routeVersion;
+        InventDim       inventDim, InventDimSL;
+        Route           route;
+        str             operations = '';
+        int             cont = 1;
+
+        InventDimSL = InventDim::find(this.InventDimId);
+
+        while select OprId from route
+            join routeVersion
+                where route.RouteId == routeVersion.RouteId
+                    && routeVersion.ItemId == this.ItemId
+            && routeVersion.Active == NoYes::Yes
+            join inventDim
+                where routeVersion.InventDimId == inventDim.inventDimId
+                    && inventDim.InventSiteId == InventDimSL.InventSiteId
+        {
+            if(cont > 1)
+            {
+                operations += ', ';
+            }
+
+            operations += route.OprId;
+
+            cont++;
+        }
+
+        return operations;
+    }
+
+}

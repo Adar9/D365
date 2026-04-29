@@ -1,0 +1,147 @@
+Using System.IO;
+Using OfficeOpenXml;
+Using OfficeOpenXml.ExcelPackage;
+Using OfficeOpenXml.ExcelRange;
+internal final class JobPostalCodes
+{
+
+    public static void main(Args _args)
+    {
+        ARGPostalCodeV2 postalCodes;        
+        System.IO.Stream stream;
+        System.IO.StreamReader streamReader;
+        FileUploadBuild fileUploadBuild;
+        DialogGroup dialogUploadGroup;
+        FormBuildControl formBuildControl;
+        Dialog dialog = new Dialog("Postal Codes CSV Import");
+        str line;
+        container lineValues;
+        int rowCount = 0;        
+        List errorList = new List(Types::String);
+        ListIterator    iteratorList;
+        str errorStr;
+        int rowsTotal = 0;
+        
+        dialogUploadGroup = dialog.addGroup("@SYS54759");
+        formBuildControl = dialog.formBuildDesign().control(dialogUploadGroup.name());
+        fileUploadBuild = formBuildControl.addControlEx(classStr(fileUpload), "UploadCSV");
+        fileUploadBuild.style(FileUploadStyle::MinimalWithFilename);
+        fileUploadBuild.fileTypesAccepted(".csv");
+
+        if (dialog.run() && dialog.closedOk())
+        {
+            
+            FileUpload fileUploadControl = dialog.formRun().control(dialog.formRun().controlId("UploadCSV"));
+            FileUploadTemporaryStorageResult fileUploadResult = fileUploadControl.getFileUploadResult();
+    
+            if (fileUploadResult != null && fileUploadResult.getUploadStatus())
+            {
+                stream = fileUploadResult.openResult();
+                streamReader = new System.IO.StreamReader(stream, System.Text.Encoding::UTF8);
+        
+                ttsbegin;
+        
+                line = streamReader.ReadLine();
+                
+                while (!streamReader.EndOfStream)
+                {
+                    line = streamReader.ReadLine();
+                    rowsTotal++;
+                    if (line)
+                    {
+                        lineValues = str2con(line, ',');
+
+                        if (JobPostalCodes::isRecordExist(conPeek(lineValues, 1), conPeek(lineValues, 4), conPeek(lineValues, 7),conPeek(lineValues, 6)) == false)
+                        {
+                            postalCodes = JobPostalCodes::populatePostalCodeTable(lineValues);
+                            
+                            if (!postalCodes.validateWrite())
+                            {
+                                errorStr = strFmt("Verify imported file record at line number: %8. PostalCode: %1, City: %2, State: %3, Description: %4, Hour: %5, Delivery Zone: %6, Warehouse: %7, Code: %9.",
+                                    postalCodes.PostalCode, postalCodes.City, postalCodes.State, 
+                                    postalCodes.Description, postalCodes.Hour, postalCodes.DeliveryZone, 
+                                    postalCodes.Warehouse, int2Str(rowsTotal+1), postalCodes.Code);
+                                
+                                errorList.addEnd(errorStr);                                
+                            }
+                            else 
+                            {
+                                postalCodes.insert();
+                                rowCount++;
+                            }
+                        }
+                        else
+                        {
+                            postalCodes = JobPostalCodes::populatePostalCodeTable(lineValues);
+                            errorStr = strFmt("Cannot insert duplicated route %1. Verify imported file record at line number: %8: PostalCode: %1, City: %2, State: %3, Description: %4, Hour: %5, Delivery Zone: %6, Warehouse: %7, Code: %9",
+                                    postalCodes.PostalCode, postalCodes.City, postalCodes.State, postalCodes.Description, postalCodes.Hour, postalCodes.DeliveryZone, postalCodes.Warehouse,int2Str(rowsTotal+1), postalCodes.Code);
+                            errorList.addEnd(errorStr);
+                        }
+                    }
+                }
+        
+                ttscommit;
+        
+                streamReader.Close();
+                if (rowCount == 0 || errorList.elements() >= 1)
+                {
+                    iteratorList =  new ListIterator(errorList);
+
+                    while(iteratorList.more())
+                    {
+                        Error(iteratorList.value());
+                        iteratorList.next();
+                    }
+                }
+                JobPostalCodes::updatePostalCodeForm(_args);
+            }
+        }
+    }
+
+    public static ARGPostalCodeV2 populatePostalCodeTable(container _lineValues)
+    {
+        ARGPostalCodeV2 postalCodes;
+
+        postalCodes.clear();
+        postalCodes.Warehouse = conPeek(_lineValues, 1);
+        postalCodes.City = conPeek(_lineValues, 2);
+        postalCodes.State = conPeek(_lineValues, 3);
+        postalCodes.DeliveryZone = conPeek(_lineValues, 4);
+        postalCodes.Description = conPeek(_lineValues, 5);
+        postalCodes.Hour = conPeek(_lineValues, 6);
+        postalCodes.PostalCode = conPeek(_lineValues, 7);
+        postalCodes.Code = conPeek(_lineValues, 8);
+        postalCodes.Imported = 1;
+
+        return postalCodes;
+
+    }
+
+    public static boolean isRecordExist(str _warehouse, str _deliveryZone, str _postalCode, str _hour)
+    {
+        boolean band = false;
+        ARGPostalCodeV2 argPostalCode;
+
+        select firstonly argPostalCode
+            where argPostalCode.Warehouse == _warehouse && argPostalCode.PostalCode == _postalCode 
+            && argPostalCode.DeliveryZone == _deliveryZone && argPostalCode.Hour == _hour;
+
+        if (argPostalCode)
+        {
+            band = true;
+        }
+        return band;
+    }
+
+    public static void updatePostalCodeForm(Args _args)
+    {
+        FormRun formRun = _args.caller();
+
+        if (formRun)
+        {
+            #Task
+            formRun.task(#taskRefresh);
+        }
+    }
+
+}

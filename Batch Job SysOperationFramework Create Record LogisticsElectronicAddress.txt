@@ -1,0 +1,67 @@
+class ARGSetMainPhoneService
+{
+
+
+    [SysEntryPointAttribute(false)]
+    public void processRecords()
+    {
+        LogisticsPostalAddress      logisticsPostalAddress;
+        LogisticsElectronicAddress  logisticsElectronicAddress, ElectronicAddress;
+        LogisticsLocation           logisticsLocation;
+        DirPartyLocation            dirPartyLocation;
+        RecId                       parentLocation = 0;
+        LogisticsLocationRole       logisticsLocationRole;
+        container                   locationRoleContainer;
+
+        select firstonly logisticsLocationRole
+            where logisticsLocationRole.Type == LogisticsLocationRoleType::Business;
+
+        locationRoleContainer = [logisticsLocationRole.RecId, logisticsLocationRole.description()];
+        
+        while select logisticsPostalAddress
+            where logisticsPostalAddress.ARGPhone != ''
+        {
+            parentLocation = LogisticsLocation::findElectronicLocationByParent(logisticsPostalAddress.Location).RecId;
+
+            if(parentLocation == 0)
+            {
+                parentLocation = LogisticsLocation::create('', false, logisticsPostalAddress.Location).RecId;
+            }
+
+            ElectronicAddress = LogisticsElectronicAddress::findByLocation(parentLocation);
+
+            logisticsElectronicAddress.clear();
+            logisticsElectronicAddress.initValue();
+
+            if(!ElectronicAddress)
+            {
+                logisticsElectronicAddress.Type         = LogisticsElectronicAddressMethodType::Phone;
+                logisticsElectronicAddress.Locator      = logisticsPostalAddress.ARGPhone;
+                logisticsElectronicAddress.IsPrimary    = NoYes::Yes;
+                logisticsElectronicAddress.Location     = parentLocation;
+                logisticsElectronicAddress.Description  = "Phone";
+            
+                logisticsElectronicAddress.insert();
+            }
+            else if(ElectronicAddress.Locator != logisticsPostalAddress.ARGPhone)
+            {
+                ttsbegin;
+
+                select forupdate logisticsElectronicAddress
+                    where logisticsElectronicAddress.Location == parentLocation;
+
+                logisticsElectronicAddress.Type         = LogisticsElectronicAddressMethodType::Phone;
+                logisticsElectronicAddress.Locator      = logisticsPostalAddress.ARGPhone;
+                logisticsElectronicAddress.IsPrimary    = NoYes::Yes;
+
+                logisticsElectronicAddress.update();
+
+                ttscommit;
+            }
+            
+            LogisticsEntityLocationRoleMap::createEntityLocationRoles(
+                tableNum(LogisticsElectronicAddressRole), logisticsElectronicAddress.RecId,
+                conPeek(locationRoleContainer, 1), true);
+        }
+    }
+}

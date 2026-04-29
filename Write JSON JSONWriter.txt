@@ -1,0 +1,578 @@
+[ExtensionOf(classStr(RetailTransactionServiceEx))]
+final class ARGOrderHistory_Extension
+{
+    public static container GetHistoricalOrders(AccountNum _accountNum, int _top = 20, int _skip = 0)
+    {
+        boolean     success = false;
+        str         errorMessage, errorMessageCode, json, result;
+        
+        SalesTable      salesTable;
+        ARGSalesTable   argSalesTable;
+
+        int             top, skip, startList, endList;
+        int             counter = 0;
+        str             warehouseName;
+
+        top = _top;
+        skip = _skip;
+
+        System.IO.StringWriter          stringWriter;
+        Newtonsoft.Json.JsonTextWriter  jsonWriter;
+
+        stringWriter    = new System.IO.StringWriter();
+        jsonWriter      = new Newtonsoft.Json.JsonTextWriter(stringWriter);
+
+        try
+        {
+            if(_accountNum)
+            {
+                CustTable custTable = CustTable::find(_accountNum);
+
+                if (custTable)
+                {
+                    startList = skip + 1;
+                    endList = skip + top;
+
+                    select count(RecId) from salesTable
+                        where salesTable.CustAccount == _accountNum
+                            && salesTable.ARGOrderOrigin == 'Magento'
+                        join argSalesTable
+                        where salesTable.SalesId == argSalesTable.SalesId;
+
+                    jsonWriter.WriteStartObject();
+                    jsonWriter.WritePropertyName("Total");
+                    jsonWriter.WriteValue(salesTable.RecId);
+                    jsonWriter.WritePropertyName("Results");
+                    jsonWriter.WriteStartArray();
+
+                    while select salesTable
+                        order by salesTable.CreatedDateTime desc
+                        where salesTable.CustAccount == _accountNum
+                            && salesTable.ARGOrderOrigin == 'Magento'
+                        join argSalesTable
+                        where salesTable.SalesId == argSalesTable.SalesId
+                
+                    {
+                        counter++;
+                        
+                        if(counter >= startList && counter <= endList)
+                        {
+                            warehouseName = InventLocation::find(salesTable.InventLocationId).Name;
+                            
+                            jsonWriter.WriteStartObject();
+                            jsonWriter.WritePropertyName("OriginatorId");
+                            jsonWriter.WriteValue(salesTable.ARGOriginalOrderID);
+                            jsonWriter.WritePropertyName("OriginatorName");
+                            jsonWriter.WriteValue(argSalesTable.PlacedBy);
+                            jsonWriter.WritePropertyName("SalesId");
+                            jsonWriter.WriteValue(salesTable.SalesId);
+                            jsonWriter.WritePropertyName("CustomerAccount");
+                            jsonWriter.WriteValue(salesTable.CustAccount);
+                            jsonWriter.WritePropertyName("CustomerName");
+                            jsonWriter.WriteValue(custTable.name());
+                            jsonWriter.WritePropertyName("WarehouseId");
+                            jsonWriter.WriteValue(salesTable.InventLocationId);
+                            jsonWriter.WritePropertyName("WarehouseName");
+                            jsonWriter.WriteValue(warehouseName);
+                            jsonWriter.WritePropertyName("CreatedDateTime");
+                            jsonWriter.WriteValue(DateTimeUtil::toStr(salesTable.CreatedDateTime));
+                            jsonWriter.WritePropertyName("Status");
+                            jsonWriter.WriteValue(argSalesTable.OrderStatus);
+                            jsonWriter.WritePropertyName("NumItems");
+                            jsonWriter.WriteValue(argSalesTable.ItemQuantity);
+                            jsonWriter.WritePropertyName("Total");
+                            jsonWriter.WriteValue(argSalesTable.TotalAmount);
+                            jsonWriter.WriteEndObject();
+                        }
+                    }
+
+                    jsonWriter.WriteEndArray();
+                    jsonWriter.WriteEndObject();
+
+                    success = true;
+                    result = stringWriter.ToString();
+                }
+                else
+                {
+                    success = false;
+                    errorMessage = "Customer account not found";
+                }
+            }
+            else
+            {
+                success = false;
+                errorMessage = "Customer account is empty";
+            }
+        }
+        catch (Exception::Error)
+        {
+            errorMessage = 'Caught an exception';
+
+            CustTable custTable = CustTable::find(_accountNum);
+            
+            ARGLogTable::insertRecord(custTable.TableId, custTable.RecId, errorMessage);
+        }
+
+        return [success, errorMessage, result];
+    }
+
+    public static container GetHistoricalOrders2(AccountNum _accountNum, int _top = 20, int _skip = 0)
+    {
+        boolean         success = false;
+        str             errorMessage;
+        container       result, salesCont;
+        SalesTable      salesTable;
+        ARGSalesTable   argSalesTable;
+        int             totalCount = 0;
+        int             skipped = 0;
+        int             added = 0;
+        str             warehouseName;
+        Map             warehouseCache = new Map(Types::String, Types::String);
+
+        try
+        {
+            if (!_accountNum)
+            {
+                return [false, "Customer account is empty", conNull()];
+            }
+
+            CustTable custTable = CustTable::find(_accountNum);
+            if (!custTable)
+            {
+                return [false, "Customer account not found", conNull()];
+            }
+
+            // 1. COUNT eficiente a nivel SQL
+            select count(RecId) from salesTable
+            where salesTable.CustAccount == _accountNum
+               && salesTable.ARGOrderOrigin == 'Magento'
+            exists join argSalesTable
+                where argSalesTable.SalesId == salesTable.SalesId;
+
+            totalCount = int642Int(salesTable.RecId);
+
+            if (totalCount == 0)
+            {
+                return [true, "", [0, conNull()]];
+            }
+
+            // 2. Query paginada
+            Query query = new Query();
+            QueryBuildDataSource qbds = query.addDataSource(tableNum(SalesTable));
+            qbds.addRange(fieldNum(SalesTable, CustAccount)).value(_accountNum);
+            qbds.addRange(fieldNum(SalesTable, ARGOrderOrigin)).value('Magento');
+            qbds.addSortField(fieldNum(SalesTable, SalesId));
+
+            // TOP (_skip + _top): SQL solo devuelve las filas necesarias
+            // En lugar de traer 50,000 filas, trae como máximo _skip + _top
+            query.topRows(_skip + _top);
+            
+            QueryBuildDataSource qbdsArg = qbds.addDataSource(tableNum(ARGSalesTable));
+            qbdsArg.relations(false);
+            qbdsArg.addLink(fieldNum(SalesTable, SalesId), fieldNum(ARGSalesTable, SalesId));
+            qbdsArg.joinMode(JoinMode::InnerJoin);
+            qbdsArg.fetchMode(QueryFetchMode::One2One);
+
+            QueryRun queryRun = new QueryRun(query);
+
+            while (queryRun.next())
+            {
+                // Saltar las primeras _skip filas
+                if (skipped < _skip)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                // Ya tenemos las _top filas que necesitamos
+                if (added >= _top)
+                {
+                    break;
+                }
+
+                salesTable    = queryRun.get(tableNum(SalesTable));
+                argSalesTable = queryRun.get(tableNum(ARGSalesTable));
+
+                // Cache de warehouses
+                if (warehouseCache.exists(salesTable.InventLocationId))
+                {
+                    warehouseName = warehouseCache.lookup(salesTable.InventLocationId);
+                }
+                else
+                {
+                    warehouseName = InventLocation::find(salesTable.InventLocationId).Name;
+                    warehouseCache.insert(salesTable.InventLocationId, warehouseName);
+                }
+
+                salesCont += [["OriginatorId",      salesTable.ARGOriginalOrderID],
+                          ["OriginatorName",     argSalesTable.PlacedBy],
+                          ["SalesId",            salesTable.SalesId],
+                          ["CustomerAccount",    salesTable.CustAccount],
+                          ["CustomerName",       salesTable.DeliveryName],
+                          ["WarehouseId",        salesTable.InventLocationId],
+                          ["WarehouseName",      warehouseName],
+                          ["Status",             argSalesTable.OrderStatus],
+                          ["NumItems",           argSalesTable.ItemQuantity],
+                          ["Total",              argSalesTable.TotalAmount]];
+
+                added++;
+            }
+
+            success = true;
+            result = [totalCount, salesCont];
+        }
+        catch (Exception::Error)
+        {
+            str errMsg = 'Caught an exception';
+            CustTable custErr = CustTable::find(_accountNum);
+            ARGLogTable::insertRecord(custErr.TableId, custErr.RecId, errMsg);
+            return [false, errMsg, conNull()];
+        }
+
+        return [success, errorMessage, result];
+    }
+
+    public static container GetHistoricalOrdersMockup(AccountNum _accountNum, int _top = 20, int _skip = 0)
+    {
+        container result;
+
+        result += [["OriginatorId", "MAGENTO"],
+                    ["CustomerAccount","customerAccount"],
+                    ["CustomerName","Sample Customer"],
+                    ["SalesId","SO-MAG-001"],
+                    ["ExternalSalesOrderId","100000045"],
+                    ["TransactionId",null],
+                    ["CreatedDateTime","DateTime.UtcNow.AddDays(-30)"],
+                    ["Status","Delivered"],
+                    ["TotalAmount","1250.50m"],
+                    ["NumItems",3],
+                    ["CancellationRequested",false],
+                    ["WarehouseId","WH-001"],
+                    ["WarehouseName","Main Warehouse"]];
+
+        result += [["OriginatorId", "MAGENTO"],
+                    ["CustomerAccount","customerAccount"],
+                    ["CustomerName","Sample Customer"],
+                    ["SalesId","SO-MAG-002"],
+                    ["ExternalSalesOrderId","100000123"],
+                    ["TransactionId",null],
+                    ["CreatedDateTime","DateTime.UtcNow.AddDays(-15)"],
+                    ["Status","Shipped"],
+                    ["TotalAmount","875.50m"],
+                    ["NumItems",2],
+                    ["CancellationRequested",false],
+                    ["WarehouseId","WH-002"],
+                    ["WarehouseName","Regional Warehouse"]];
+
+        result += [["OriginatorId", "MAGENTO"],
+                    ["CustomerAccount","customerAccount"],
+                    ["CustomerName","Sample Customer"],
+                    ["SalesId","SO-MAG-003"],
+                    ["ExternalSalesOrderId","100000456"],
+                    ["TransactionId",null],
+                    ["CreatedDateTime","DateTime.UtcNow.AddDays(-5)"],
+                    ["Status","Processing"],
+                    ["TotalAmount","2100.75m"],
+                    ["NumItems",5],
+                    ["CancellationRequested",false],
+                    ["WarehouseId","WH-001"],
+                    ["WarehouseName","Main Warehouse"]];
+
+        return [true, '', result];
+        
+    }
+
+    public static container GetHistoricalOrdersMockupStr(AccountNum _accountNum, int _top = 20, int _skip = 0)
+    {
+        str result;
+
+        result = '{'+
+        'OriginatorId = "MAGENTO",'+
+                    'CustomerAccount = customerAccount,'+
+                    'CustomerName = "Sample Customer",'+
+                    'SalesId = "SO-MAG-001",'+
+                    'ExternalSalesOrderId = "100000045",'+
+                    'TransactionId = null,'+
+                    'CreatedDateTime = DateTime.UtcNow.AddDays(-30),'+
+                    'Status = "Delivered",'+
+                    'TotalAmount = 1250.50m,'+
+                    'NumItems = 3,'+
+                    'CancellationRequested = false,'+
+                    'WarehouseId = "WH-001",'+
+                    'WarehouseName = "Main Warehouse"'+
+    '},'+
+      '{'+
+            'OriginatorId = "MAGENTO",'+
+                    'CustomerAccount = customerAccount,'+
+                    'CustomerName = "Sample Customer",'+
+                    'SalesId = "SO-MAG-002",'+
+                    'ExternalSalesOrderId = "100000123",'+
+                    'TransactionId = null,'+
+                    'CreatedDateTime = DateTime.UtcNow.AddDays(-15),'+
+                    'Status = "Shipped",'+
+                    'TotalAmount = 875.00m,'+
+                    'NumItems = 2,'+
+                    'CancellationRequested = false,'+
+                    'WarehouseId = "WH-002",'+
+                    'WarehouseName = "Regional Warehouse"'+
+        '},'+
+          '{'+
+                'OriginatorId = "MAGENTO",'+
+                    'CustomerAccount = customerAccount,'+
+                    'CustomerName = "Sample Customer",'+
+                    'SalesId = "SO-MAG-003",'+
+                    'ExternalSalesOrderId = "100000456",'+
+                    'TransactionId = null,'+
+                    'CreatedDateTime = DateTime.UtcNow.AddDays(-5),'+
+                    'Status = "Processing",'+
+                    'TotalAmount = 2100.75m,'+
+                    'NumItems = 5,'+
+                    'CancellationRequested = false,'+
+                    'WarehouseId = "WH-001",'+
+                    'WarehouseName = "Main Warehouse"'+
+            '}';
+
+
+        return [true, '', result];
+        
+    }
+
+    public static container FindHistoricalOrders(AccountNum _accountNum, ItemId _sku = '', str _nags = '', int _top = 20, int _skip = 0)
+    {
+        boolean     success = false;
+        str         errorMessage, errorMessageCode, json, result;
+        
+        SalesLine   salesLine;
+        SalesTable  salesTable;
+
+        int         top, skip, startList, endList;
+        int         counter = 0;
+
+        System.IO.StringWriter          stringWriter;
+        Newtonsoft.Json.JsonTextWriter  jsonWriter;
+
+        stringWriter    = new System.IO.StringWriter();
+        jsonWriter      = new Newtonsoft.Json.JsonTextWriter(stringWriter);
+        
+        skip = _skip;
+        top = _top;
+        
+        try
+        {
+            if(!_accountNum)
+            {
+                return [success, 'Customer account is empty', conNull()];
+            }
+
+            CustTable custTable = CustTable::find(_accountNum);
+            if (!custTable)
+            {
+                return [success, 'Customer account not found', conNull()];
+            }
+
+            InventTable inventTable = InventTable::find(_sku);
+            if (!inventTable && _sku)
+            {
+                return [success, 'Item with that SKU not found', conNull()];
+            }
+
+            if(!success)
+            {
+                EcoResProductTranslation    ecoResProductTranslation;
+                str                         nameProduct = _nags + '*';
+                
+                startList = skip + 1;
+                endList = skip + top;
+
+                select count(RecId) from salesLine
+                    join salesTable
+                        where salesTable.SalesId == salesLine.SalesId
+                            && salesTable.CustAccount == _accountNum
+                            && salesTable.ARGOrderOrigin == 'Magento'
+                    join inventTable
+                        where inventTable.ItemId == salesLine.ItemId
+                    join ecoResProductTranslation
+                        where ecoResProductTranslation.Product == inventTable.Product
+                            && ecoResProductTranslation.LanguageId == CompanyInfo::languageId()
+                            && (!_sku || salesLine.ItemId == _sku)
+                            && (!nameProduct || ecoResProductTranslation.Name like nameProduct);
+        
+                jsonWriter.WriteStartObject();
+                jsonWriter.WritePropertyName("Total");
+                jsonWriter.WriteValue(salesLine.RecId);
+                jsonWriter.WritePropertyName("Results");
+                jsonWriter.WriteStartArray();
+        
+                while select salesLine
+                    order by salesLine.CreatedDateTime desc
+                    join salesTable
+                        where salesTable.SalesId == salesLine.SalesId
+                            && salesTable.CustAccount == _accountNum
+                            && salesTable.ARGOrderOrigin == 'Magento'
+                    join inventTable
+                        where inventTable.ItemId == salesLine.ItemId
+                    join ecoResProductTranslation
+                        where ecoResProductTranslation.Product == inventTable.Product
+                            && ecoResProductTranslation.LanguageId == CompanyInfo::languageId()
+                            && (!_sku || salesLine.ItemId == _sku)
+                            && (!nameProduct || ecoResProductTranslation.Name like nameProduct)
+                {
+                    counter++;
+                        
+                    if(counter >= startList && counter <= endList)
+                    {
+                        jsonWriter.WriteStartObject();
+                        jsonWriter.WritePropertyName("SKU");
+                        jsonWriter.WriteValue(salesLine.ItemId);
+                        jsonWriter.WritePropertyName("ProductName");
+                        jsonWriter.WriteValue(ecoResProductTranslation.Name);
+                        jsonWriter.WritePropertyName("Quantity");
+                        jsonWriter.WriteValue(salesLine.QtyOrdered);
+                        jsonWriter.WritePropertyName("SalesOrderId");
+                        jsonWriter.WriteValue(salesLine.SalesId);
+                        jsonWriter.WritePropertyName("TransactionDateTime");
+                        jsonWriter.WriteValue(DateTimeUtil::toStr(salesLine.CreatedDateTime));
+                        jsonWriter.WriteEndObject();
+                    }
+                }
+
+                jsonWriter.WriteEndArray();
+                jsonWriter.WriteEndObject();
+
+                success = true;
+                result = stringWriter.ToString();
+            }
+        }
+        catch (Exception::Error)
+        {
+            errorMessage = 'Caught an exception';
+
+            CustTable custTable = CustTable::find(_accountNum);
+            
+            ARGLogTable::insertRecord(custTable.TableId, custTable.RecId, errorMessage);
+        }
+
+        return [success, errorMessage, result];
+    }
+
+    public static container GetHQOrderDetails(SalesId _salesId,AccountNum _accountNum)
+    {
+        boolean     success = false;
+        str         errorMessage, errorMessageCode, json, result, paymentMethod;
+        int         commaCounter = 0;
+
+        AmountCur   salesTax, shippingCost;
+
+        SalesLine       salesLine;
+        SalesTable      salesTable;
+        ARGSalesTable   argSalesTable;
+        InventTable     inventTable;
+
+        System.IO.StringWriter          stringWriter;
+        Newtonsoft.Json.JsonTextWriter  jsonWriter;
+
+        stringWriter    = new System.IO.StringWriter();
+        jsonWriter      = new Newtonsoft.Json.JsonTextWriter(stringWriter);
+
+        try
+        {
+            if(!_accountNum)
+            {
+                return [success, 'Customer account is empty', conNull()];
+            }
+
+            if(!_salesId)
+            {
+                return [success, 'Sales order ID is empty', conNull()];
+            }
+
+            CustTable custTable = CustTable::find(_accountNum);
+            if (!custTable)
+            {
+                return [success, 'Customer account not found', conNull()];
+            }
+
+            salesTable = SalesTable::find(_salesId);
+            if (!salesTable)
+            {
+                return [success, 'Sales order ID not found', conNull()];
+            }
+
+            if(!success)
+            {
+                select sum(ARGSalesTax) from salesLine
+                    join salesTable
+                        where salesTable.SalesId == salesLine.SalesId
+                            && salesTable.CustAccount == _accountNum
+                            && salesTable.SalesId == _salesId;
+
+                salesTax = salesLine.ARGSalesTax;
+
+                select argSalesTable
+                    join salesTable
+                    where argSalesTable.SalesId == salesTable.SalesId
+                         && salesTable.SalesId == _salesId
+                         && salesTable.CustAccount == _accountNum;
+
+                shippingCost = argSalesTable.ShippingCost;
+                paymentMethod = argSalesTable.PaymnMethod;
+
+                jsonWriter.WriteStartObject();
+                jsonWriter.WritePropertyName("ShippingAddress");
+                jsonWriter.WriteValue(argSalesTable.ShippingAddress);
+                jsonWriter.WritePropertyName("DeliveryMode");
+                jsonWriter.WriteValue(argSalesTable.DlvMode);
+                jsonWriter.WritePropertyName("TotalInvoiced");
+                jsonWriter.WriteValue(argSalesTable.TotalInvoiced);
+                jsonWriter.WritePropertyName("TaxAmount");
+                jsonWriter.WriteValue(salesTax);
+                jsonWriter.WritePropertyName("ShippingCost");
+                jsonWriter.WriteValue(shippingCost);
+                jsonWriter.WritePropertyName("PaymentMethod");
+                jsonWriter.WriteValue(paymentMethod);
+                jsonWriter.WritePropertyName("SalesLines");
+                jsonWriter.WriteStartArray();
+
+                while select salesLine
+                    join salesTable
+                        where salesTable.SalesId == salesLine.SalesId
+                            && salesTable.CustAccount == _accountNum
+                            && salesTable.SalesId == _salesId
+                    join argSalesTable
+                        where argSalesTable.SalesId == salesTable.SalesId
+                    join inventTable
+                        where inventTable.ItemId == salesLine.ItemId
+                {
+                    commaCounter++;
+
+                    jsonWriter.WriteStartObject();
+                    jsonWriter.WritePropertyName("ProductID");
+                    jsonWriter.WriteValue(inventTable.RecId);
+                    jsonWriter.WritePropertyName("InvoicedQuantity");
+                    jsonWriter.WriteValue(salesLine.ARGInvoicedQuantity);
+                    jsonWriter.WritePropertyName("Price");
+                    jsonWriter.WriteValue(salesLine.SalesPrice);
+                    jsonWriter.WritePropertyName("GrossAmount");
+                    jsonWriter.WriteValue(salesLine.ARGSubtotal);
+                    jsonWriter.WriteEndObject();
+                }
+
+                jsonWriter.WriteEndArray();
+                jsonWriter.WriteEndObject();
+                
+                success = true;
+            }
+        }
+        catch (Exception::Error)
+        {
+            errorMessage = 'Caught an exception';
+
+            CustTable custTable = CustTable::find(_accountNum);
+            
+            ARGLogTable::insertRecord(custTable.TableId, custTable.RecId, errorMessage);
+        }
+
+        return [success, errorMessage, stringWriter.ToString()];
+    }
+
+}

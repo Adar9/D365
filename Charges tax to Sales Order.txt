@@ -1,0 +1,80 @@
+using Microsoft.Dynamics.Commerce.Runtime.TransactionService;
+[ExtensionOf(classStr(RetailTransactionServiceOrders))]
+final class RetailTransactionServiceOrders_VitroARG_Extension
+{
+    [PostHandlerFor(classStr(RetailTransactionServiceOrders),
+                    staticMethodStr(RetailTransactionServiceOrders, createCustomerOrder))]
+    public static void RetailTransactionServiceOrders_Post_createCustomerOrder(XppPrePostArgs args)
+    {
+        str salesId = args.getReturnValue();
+        
+        if (salesId)
+        {
+            RetailTransactionServiceOrders::processOrderCharges(salesId);
+            Info(strFmt("Commerce Order &1 fully created",salesId));
+        }
+    }
+
+    private static void processOrderCharges(SalesId _salesId)
+    {
+        SalesTable salesTable;
+        SalesLine salesLine;
+        SalesTotals salesTotals;
+        AmountCur   salesBalance, salesTaxes, salesShipping, salesPercent;
+        ARGSalesTable argSalesTable;
+        real allLinesSubtotal,totalDiscAmount,totalDiscountCalculated;
+        int recordCount;
+        int currentRecord = 0;
+        MarkupTrans markupTrans;
+        real chargeValuePerItem = 0;
+        
+        
+        salesTable = SalesTable::find(_salesId);
+        
+        if (salesTable)
+        {
+            recordCount = (select count(RecId) from salesLine).RecId;            
+
+            ttsbegin;
+            
+            totalDiscAmount = (select firstonly Discount from argSalesTable
+                                        where argSalesTable.Discount).Discount;
+
+            while select salesLine
+                where salesline.SalesId == salesTable.SalesId
+            {
+                allLinesSubtotal += salesLine.ARGSalesPrice * salesLine.SalesQty;
+            }
+
+            while select forupdate salesline
+                    where salesline.SalesId == salesTable.SalesId
+            {
+                currentRecord++;
+
+               
+                if (salesLine.ARGSalesPrice != salesLine.SalesPrice)
+                {
+                    argSalesTable = ARGSalesTable::find(salesLine.SalesId,true);
+                    argSalesTable.HasEditedPrice = NoYes::Yes;
+                    argSalesTable.doUpdate();
+                }                
+                
+                salesLine.ARGSalesLineAmount = salesLine.ARGSalesPrice * salesLine.SalesQty;
+                salesline.ARGSubtotal = salesline.ARGSalesLineAmount;
+
+                salesline.ARGLineDiscount = (salesline.ARGSubtotal / allLinesSubtotal) * totalDiscAmount;
+                salesline.ARGRowTotal = salesline.ARGSubtotal + salesline.ARGSalesTax - salesline.ARGLineDiscount;
+                totalDiscountCalculated += salesline.ARGLineDiscount;
+                                
+                if (currentRecord == recordCount && (totalDiscAmount - totalDiscountCalculated) > 0)
+                {
+                    salesline.ARGLineDiscount += totalDiscAmount - totalDiscountCalculated;
+                }
+                salesline.doUpdate();
+            }
+
+            ttscommit;
+        }
+    }
+
+}

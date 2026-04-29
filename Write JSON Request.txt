@@ -1,0 +1,39 @@
+[DataContractAttribute]
+internal final class ARGInventoryPricesRequest
+{
+    private str dataAreaId;
+    private CustAccount custAccount;
+    private InventLocationId inventLocationId;
+    
+    [DataMember("DataAreaId")]
+    public str parmDataAreaId(str _value = dataAreaId)
+    {
+        if (!prmIsDefault(_value))
+        {
+            dataAreaId = _value;
+        }
+
+        return dataAreaId;
+    }
+
+    [DataMember("Customer")]
+    public CustAccount parmCustAccount(CustAccount _custAccount = custAccount)
+    {
+        if (!prmIsDefault(_custAccount))
+        {
+            custAccount = _custAccount;
+        }
+
+        return custAccount;
+    }
+
+    [DataMember("Warehouse")]
+    public InventLocationId parmInventLocationId(InventLocationId _inventLocationId = inventLocationId)
+    {
+       
+        inventLocationId = inventLocationId;       
+
+        return inventLocationId;
+    }
+
+}

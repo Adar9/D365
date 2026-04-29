@@ -1,0 +1,925 @@
+//19-12-2017 Crosspoint365 Cromology-B2B Interface - Begin
+public class PWB2B_SalesOrderHeaderV2Entity extends common
+{
+    #PWB2BInterface
+
+
+    
+    /// <summary>
+    /// Calculate the sales order processing status depending on the order status and document status.
+    /// </summary>
+    /// <returns>Sales order Integration Status</returns>
+    public static str salesOrderProcessingStatusCalc()
+    {
+        str orderStatus     = SysComputedColumn::comparisonField(tableStr(PWB2B_SalesOrderHeaderV2Entity), identifierStr(SalesTable), fieldStr(SalesTable, SalesStatus));
+        str documentStatus  = SysComputedColumn::comparisonField(tableStr(PWB2B_SalesOrderHeaderV2Entity), identifierStr(SalesTable), fieldStr(SalesTable, DocumentStatus));
+
+        return SysComputedColumn::if(SysComputedColumn::EqualExpression(documentStatus, SysComputedColumn::comparisonLiteral(DocumentStatus::Invoice)),
+
+            (SysComputedColumn::if(SysComputedColumn::EqualExpression(orderStatus, SysComputedColumn::comparisonLiteral(SalesStatus::Invoiced)),
+            SysComputedColumn::returnLiteral(SalesOrderProcessingStatus::Invoiced),
+            SysComputedColumn::returnLiteral(SalesOrderProcessingStatus::PartiallyInvoiced))),
+
+            SysComputedColumn::if(SysComputedColumn::EqualExpression(documentStatus, SysComputedColumn::comparisonLiteral(DocumentStatus::PackingSlip)),
+
+            (SysComputedColumn::if(SysComputedColumn::EqualExpression(orderStatus, SysComputedColumn::comparisonLiteral(SalesStatus::Delivered)),
+            SysComputedColumn::returnLiteral(SalesOrderProcessingStatus::Delivered),
+            SysComputedColumn::returnLiteral(SalesOrderProcessingStatus::PartiallyDelivered))),
+            
+            SysComputedColumn::if(SysComputedColumn::EqualExpression(documentStatus, SysComputedColumn::comparisonLiteral(DocumentStatus::PickingList)),
+
+            SysComputedColumn::returnLiteral(SalesOrderProcessingStatus::Picked),
+            
+            SysComputedColumn::if(SysComputedColumn::EqualExpression(documentStatus, SysComputedColumn::comparisonLiteral(DocumentStatus::Confirmation)),
+
+            SysComputedColumn::returnLiteral(SalesOrderProcessingStatus::Confirmed),
+            SysComputedColumn::if(SysComputedColumn::EqualExpression(orderStatus, SysComputedColumn::comparisonLiteral(SalesStatus::Canceled)),
+            SysComputedColumn::returnLiteral(SalesOrderProcessingStatus::Canceled),
+            SysComputedColumn::returnLiteral(SalesOrderProcessingStatus::Active))))));
+    }
+
+    /// <summary>
+    /// Calculate the are totals calculated flag.
+    /// </summary>
+    /// <returns>The value of <c>AreTotalsCalculated</c> field.</returns>
+    public static str areTotalsCalc()
+    {
+        return SysComputedColumn::if(SysComputedColumn::isNullExpression(SysComputedColumn::comparisonField(tableStr(PWB2B_SalesOrderHeaderV2Entity), identifierStr(SalesOrderTotals), fieldStr(SalesOrderTotals, RecId))),
+
+            SysComputedColumn::returnLiteral(NoYes::No),
+            SysComputedColumn::returnLiteral(NoYes::Yes));
+    }
+
+    public void initValue()
+    {
+        PWB2BParameters		parameters	= PWB2BParameters::find();
+        
+        super();
+
+        this.SalesOrderOriginCode           = parameters.SalesOriginId;
+	}
+
+    /// <summary>
+    /// Returns the table extension used for defaulting.
+    /// </summary>
+    /// <returns>An instance of the <c>SysTableExtension</c> class.</returns>
+    public TableExtension getExtension()
+    {
+        return SysTableExtension::construct();
+    }
+
+    private void defaultDlvMode()
+    {
+        this.DeliveryModeCode = TMSCarrierService::findDlvModeId(this.ShippingCarrierId, this.ShippingCarrierServiceId);
+    }
+
+    private void defaultDeliveryAddressFields()
+    {
+        if (this.DeliveryAddressZipCode)
+        {
+            LogisticsAddressZipCode addressZipCode  = LogisticsAddressZipCode::find(this.DeliveryAddressZipCode);
+
+            this.DeliveryAddressCountryRegionId = addressZipCode.CountryRegionId;
+            this.DeliveryAddressStateId         = addressZipCode.State;
+            this.DeliveryAddressCountyId        = addressZipCode.County;
+        }
+       
+        if (this.DeliveryAddressStreet)
+        {
+            this.DeliveryAddressStreet          = this.DeliveryAddressStreet + this.DeliveryAddressStreetNumber;
+        }
+
+        if (!this.DeliveryAddressZipCode && !this.DeliveryAddressStreet)
+        {
+            this.DeliveryPostalAddressRecId = CustTable::find(this.OrderingCustomerAccountNumber).postalAddress().RecId;
+        }
+    }
+
+    /// <summary>
+    /// Retrieves the defaulting dependencies.
+    /// </summary>
+    /// <returns>A container with the defaulting dependencies.</returns>
+    public container getDefaultingDependencies()
+    {
+        return [
+            [fieldNum(PWB2B_SalesOrderHeaderV2Entity, DeliveryModeCode),
+                [fieldNum(PWB2B_SalesOrderHeaderV2Entity, ShippingCarrierServiceId),
+                fieldNum(PWB2B_SalesOrderHeaderV2Entity, ShippingCarrierId)]],
+            [fieldNum(PWB2B_SalesOrderHeaderV2Entity, DeliveryAddressDescription),
+                [fieldNum(PWB2B_SalesOrderHeaderV2Entity, DeliveryAddressCountryRegionId)]]
+        
+        ];
+    }
+
+    /// <summary>
+    /// Populates default values in a field.
+    /// </summary>
+    /// <param name = "_fieldId">The Id of the field that gets defaulted.</param>
+    public void defaultField(FieldId _fieldId)
+    {
+        super (_fieldId);
+
+        switch (_fieldId)
+        {
+            case fieldNum(PWB2B_SalesOrderHeaderV2Entity, DeliveryModeCode):
+                this.defaultDlvMode();
+                break;
+        }
+    }
+
+    private void defaultDeliveryAddressDescription()
+    {
+        CustTable requestingCustomer = CustTable::find(this.OrderingCustomerAccountNumber);
+        if (requestingCustomer.RecId)
+        {
+            this.DeliveryAddressDescription = requestingCustomer.name();
+        }
+    }
+
+    public void initializeEntityDataSource(DataEntityRuntimeContext _entityCtx, DataEntityDataSourceRuntimeContext _dataSourceCtx)
+    {
+        super(_entityCtx, _dataSourceCtx);
+
+        switch (_dataSourceCtx.name())
+        {
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, SalesTable):
+                // clear out 'isFieldSet' so the defaulting logic does not consider fields that were set by initValue as specified by the user
+                _dataSourceCtx.setAllFieldStatesToNotSet();
+                break;
+        }
+    }
+
+    public Common findEntityDataSource(DataEntityRuntimeContext _entityCtx, DataEntityDataSourceRuntimeContext _dataSourceCtx)
+    {
+        Common ret;
+
+        switch (_dataSourceCtx.name())
+        {
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, LogisticsPostalAddressBaseEntity):
+                ret = TradeEntitySpecificDeliveryAddress::findLogisticsPostalAddressBaseEntityDataSource();
+                break;
+
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, SalesTable_W):
+                ret = SalesTable_W::findBySalesTable(this.RecId, true);
+                break;
+
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, TMSSalesTable):
+                ret = TMSSalesTable::find(this.SalesOrderNumber, true);
+                break;
+
+            default:
+                ret = super(_entityCtx, _dataSourceCtx);
+        }
+
+        return ret;
+    }
+
+    public boolean insertEntityDataSource(DataEntityRuntimeContext _entityCtx, DataEntityDataSourceRuntimeContext _dataSourceCtx)
+    {
+        boolean ret;
+        PWB2BParameters	b2bParameters	= PWB2BParameters::find();
+
+        switch (_dataSourceCtx.name())
+        {
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, SalesTable):
+                SalesTable salesTable = _dataSourceCtx.getBuffer();
+
+                str 20 custRef, custOrder;
+
+                if(salesTable.PWB2BStatus == PWB2BStatus::Blank)
+                {
+					custRef   = salesTable.CustomerRef;
+					custOrder = salesTable.PurchOrderFormNum;
+                }
+
+				salesTable.updatePWB2BInterface();
+				
+				// IVT 10/03/2020 Cambio de campo para pedido de cliente 
+                salesTable.PWPurchOrderFormNum	= salesTable.CustomerRef;
+                if(salesTable.PWB2BStatus == PWB2BStatus::Blank)
+                {
+					salesTable.CustomerRef			= custOrder;
+					salesTable.PurchOrderFormNum	= custRef;
+                }
+
+				// IVT 04/03/2020 Opción de pasarán a recoger como modo de entrega BEGIN
+				if(this.PwIsPickup)
+                {
+                    salesTable.DlvMode	= b2bParameters.PickupDlvModeId;
+                }
+
+
+     //           SalesParameters salesParameters = SalesParameters::find();
+
+     //           if (salesParameters.DeliveryDateControlType == SalesDeliveryDateControlType::SalesLeadTime
+     //                   && salesParameters.LeadTimeSalesDefault != 0
+     //                   && salesParameters.CalendarDays == NoYes::Yes)
+     //           {
+     //if (!salesTable.InventSiteId)
+     //               {
+     //                   CustTable custTable = CustTable::find(salesTable.CustAccount);
+     //	if (custTable && custTable.InventSiteId)
+     //                   {
+     //                       salesTable.InventSiteId = custTable.InventSiteId;
+     //	}
+     //}
+
+     //               SalesCalcAvailableDlvDates salesCalcAvailableDlvDates = SalesCalcAvailableDlvDates::newCommonSalesDlvDateType(salesTable, fieldNum(SalesTable, ReceiptDateRequested));
+     //               TransDate effectiveOrderDate = salesCalcAvailableDlvDates.effectiveOrderDate();
+     //               LeadTime leadTime = salesCalcAvailableDlvDates.salesLeadTime(NoYes::Yes);
+
+     //               if (salesTable.ReceiptDateRequested < effectiveOrderDate + leadTime)
+     //               {
+     //                   salesTable.ReceiptDateRequested = effectiveOrderDate + leadTime;
+     //                   this.fecha_ent = this.getFormatDate(salesTable.ReceiptDateRequested);
+     //}
+     //           }
+                
+                TransDate dateFromImport = salesTable.ReceiptDateRequested;
+
+                SalesCalcAvailableDlvDates::initDateFieldsOrderEntryDeadline(salesTable);
+                //Next lines are for estimate next day available if dateFromImport is closed
+                //SalesCalcAvailableDlvDates salesCalcAvailableDlvDates; 
+                //salesCalcAvailableDlvDates.checkReceiptDate(true);
+                //salesCalcAvailableDlvDates.createPossibleShippingAndReceiptDates(true);
+                //salesCalcAvailableDlvDates.setDates();
+
+                if (dateFromImport > salesTable.ReceiptDateRequested)
+                {
+                    //BEGIN TEST
+                    SalesCalcAvailableDlvDates  calcAvailableDlvDates;
+                    SalesAvailableDlvDatesTmp   salesAvailableDlvDatesTmp;
+
+                    salesTable.ReceiptDateRequested = dateFromImport;
+
+                    calcAvailableDlvDates       = SalesCalcAvailableDlvDates::newCommonSalesDlvDateType(salesTable,fieldNum(SalesTable, ReceiptDateRequested));
+                    //calcAvailableDlvDates.modifiedField(salesTable, false);
+                    calcAvailableDlvDates.parmChangeSchedDirection(true);
+                    calcAvailableDlvDates.parmCustomSchedDirection(SchedDirection::Forward);
+                    calcAvailableDlvDates.createPossibleShippingAndReceiptDates(true);
+                    calcAvailableDlvDates.parmChangeSchedDirection(false);
+
+                    salesAvailableDlvDatesTmp   = calcAvailableDlvDates.parmSalesAvailableDlvDatesTmp();
+
+                    //while select salesAvailableDlvDatesTmp
+                    //{
+                    //}
+                    select firstonly salesAvailableDlvDatesTmp
+                        order by AvailableReceiptDate desc;
+
+                    if (salesAvailableDlvDatesTmp)
+                    {
+                        salesTable.ReceiptDateRequested = salesAvailableDlvDatesTmp.AvailableReceiptDate;
+                    }
+                    //END TEST
+                    //salesTable.ReceiptDateRequested = dateFromImport;
+                }
+
+                // EC 27/04/2026 Actualizar fecha de entrega BEGIN
+                SalesCalcAvailableDlvDates salesCalcAvailableDlvDates = SalesCalcAvailableDlvDates::newCommonSalesDlvDateType(salesTable, fieldNum(SalesTable, ReceiptDateRequested));
+
+                TransDate effectiveOrderDate    = salesCalcAvailableDlvDates.effectiveOrderDate();
+                LeadTime leadTime               = salesCalcAvailableDlvDates.salesLeadTime(true);
+
+                if (salesTable.ReceiptDateRequested < (effectiveOrderDate + leadTime))
+                {
+                    salesTable.ReceiptDateRequested = effectiveOrderDate + leadTime;
+                }
+
+                this.fecha_ent = this.getFormatDate(salesTable.ReceiptDateRequested);
+
+                if (!salesTable.InventSiteId)
+                {
+                    CustTable custTable = CustTable::find(salesTable.CustAccount);
+                    if (custTable && custTable.InventSiteId)
+                    {
+                        salesTable.InventSiteId = custTable.InventSiteId;
+                    }
+                }
+
+                this.validateWriteSalesTableDataSource(_dataSourceCtx);
+                ret = super(_entityCtx, _dataSourceCtx);
+
+                this.createNote(salesTable);
+
+                break;
+
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, LogisticsPostalAddressBaseEntity):
+                LogisticsPostalAddressBaseEntity postalAddress = _dataSourceCtx.getBuffer();
+                
+                if (postalAddress.Street || postalAddress.ZipCode)
+                {
+                    _dataSourceCtx.skipValidateWrite(true);
+                    ret = super(_entityCtx, _dataSourceCtx);
+                }
+                break;
+
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, TMSSalesTable):
+                _entityCtx.detectConflictForDatasource(_dataSourceCtx);
+                ret = super(_entityCtx, _dataSourceCtx);
+                break;
+
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, SalesTable_W):
+                // SalesTable_W was created during SalesTable.insert(), so need to resolve the conflict:
+                _entityCtx.detectConflictForDatasource(_dataSourceCtx);
+                this.validateWriteDataSourceSalesTable_W(_dataSourceCtx);
+                ret = super(_entityCtx, _dataSourceCtx);
+                break;
+
+            default:
+                ret = super(_entityCtx, _dataSourceCtx);
+                break;
+        }
+
+        //boolean ret = super(_entityCtx, _dataSourceCtx);
+
+        switch (_dataSourceCtx.name())
+        {
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, LogisticsPostalAddressBaseEntity):
+                this.TradeEntitySpecificDeliveryAddress::postInsertLogisticsPostalAddressBaseEntityDataSource(_dataSourceCtx);
+                break;
+        }
+
+        return ret;
+    }
+
+	// IVT 11/02/2020 Crear notas de pedido a partir del campo obs_alb BEGIN
+	/// <summary>
+    /// 
+    /// </summary>
+    /// <param name = "_salesTable"></param>
+	public void createNote(SalesTable _salesTable) 
+    {
+        DocuRef             docuRef;
+        DocuActionArchive   docuArchive;
+        PWB2BParameters		b2bParameters = PWB2BParameters::find();
+
+        if(strLen(this.obs_alb) > 1)
+        {
+			docuRef.TypeId		= b2bParameters.NotesTypeId;
+			docuRef.Name		= b2bParameters.NotesTypeId;
+			docuRef.Notes		= this.obs_alb;
+			docuRef.Restriction = b2bParameters.DocuRestriction;
+			docuRef.RefTableId	= tableNum(SalesTable);
+			docuRef.RefRecId	= _salesTable.RecId;
+			docuRef.RefCompanyId= curext();
+			docuRef.insert();
+        }
+    }
+
+    // IVT 11/02/2020 Crear notas de pedido a partir del campo obs_alb END
+
+    public boolean updateEntityDataSource(DataEntityRuntimeContext _entityCtx, DataEntityDataSourceRuntimeContext _dataSourceCtx)
+    {
+        switch (_dataSourceCtx.name())
+        {
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, SalesTable):
+                SalesTable salesTable = _dataSourceCtx.getBuffer();
+
+                if (this.CurrencyCode != this.orig().CurrencyCode)
+                {
+                    salesTable.convertCurrencyCode(this.CurrencyCode, TradeCurencyConversion::TradeAgreements);
+                }
+
+                if (!SalesTable.DeliveryName)
+                {
+                    salesTable.DeliveryName = SalesTable.custTable_CustAccount().name();
+                }
+                this.validateWriteSalesTableDataSource(_dataSourceCtx);
+                break;
+
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, LogisticsPostalAddressBaseEntity):
+                _dataSourceCtx.skipValidateWrite(true);
+                break;
+
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, SalesTable_W):
+                this.validateWriteDataSourceSalesTable_W(_dataSourceCtx);
+                break;
+
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, TMSSalesTable):
+                _entityCtx.detectConflictForDatasource(_dataSourceCtx);
+                break;
+        }
+
+        return super(_entityCtx, _dataSourceCtx);
+    }
+
+    private void validateWriteSalesTableDataSource(DataEntityDataSourceRuntimeContext _dataSourceCtx)
+    {
+        SalesTable salesTable = _dataSourceCtx.getBuffer() as SalesTable;
+        SalesTableType salesTableType = salesTable.type();
+
+        boolean isValid = true;
+
+        if (this.isFieldModified(fieldNum(PWB2B_SalesOrderHeaderV2Entity, OrderingCustomerAccountNumber)) && !salesTableType.editCustAccount())
+        {
+            isValid = this.allowEditCheckFailed(fieldPName(PWB2B_SalesOrderHeaderV2Entity, OrderingCustomerAccountNumber));
+        }
+
+        if (this.isFieldModified(fieldNum(PWB2B_SalesOrderHeaderV2Entity, InvoiceCustomerAccountNumber)) && !salesTableType.editInvoiceAccount())
+        {
+            isValid = this.allowEditCheckFailed(fieldPName(PWB2B_SalesOrderHeaderV2Entity, InvoiceCustomerAccountNumber));
+        }
+
+        if (this.isFieldModified(fieldNum(PWB2B_SalesOrderHeaderV2Entity, TaxExemptNumber)) && !salesTableType.editVATNum())
+        {
+            isValid = this.allowEditCheckFailed(fieldPName(PWB2B_SalesOrderHeaderV2Entity, TaxExemptNumber));
+        }
+
+        if (this.isFieldModified(fieldNum(PWB2B_SalesOrderHeaderV2Entity, ArePricesIncludingSalesTax)) && !salesTableType.editInclTax())
+        {
+            isValid = this.allowEditCheckFailed(fieldPName(PWB2B_SalesOrderHeaderV2Entity, ArePricesIncludingSalesTax));
+        }
+
+        if (this.isFieldModified(fieldNum(PWB2B_SalesOrderHeaderV2Entity, CurrencyCode)) && !salesTableType.editCurrencyCode())
+        {
+            isValid = this.allowEditCheckFailed(fieldPName(PWB2B_SalesOrderHeaderV2Entity, CurrencyCode));
+        }
+
+        if (this.isFieldModified(fieldNum(PWB2B_SalesOrderHeaderV2Entity, DirectDebitMandateId)) && !CustPaymModeTable::find(salesTable.PaymMode).IsSEPA)
+        {
+            isValid = this.allowEditCheckFailed(fieldPName(PWB2B_SalesOrderHeaderV2Entity, DirectDebitMandateId));
+        }
+
+        if (salesTable.isMarkedForBankLC())
+        {
+            List fields = new List(Types::Integer);
+            fields.addEnd(fieldNum(PWB2B_SalesOrderHeaderV2Entity, PaymentTermsName));
+            fields.addEnd(fieldNum(PWB2B_SalesOrderHeaderV2Entity, FixedDueDate));
+            fields.addEnd(fieldNum(PWB2B_SalesOrderHeaderV2Entity, CustomerPaymentMethodName));
+            fields.addEnd(fieldNum(PWB2B_SalesOrderHeaderV2Entity, CustomerPaymentMethodSpecificationName));
+            fields.addEnd(fieldNum(PWB2B_SalesOrderHeaderV2Entity, PaymentScheduleName));
+            fields.addEnd(fieldNum(PWB2B_SalesOrderHeaderV2Entity, CashDiscountCode));
+            fields.addEnd(fieldNum(PWB2B_SalesOrderHeaderV2Entity, CustomerTransactionSettlementType));
+            isValid = isValid & this.checkFieldsAreNotModified(fields);
+        }
+
+        if (this.isFieldModified(fieldNum(PWB2B_SalesOrderHeaderV2Entity, WillAutomaticInventoryReservationConsiderBatchAttributes)) && !salesTable.canEditPdsBatchAttribAutoRes())
+        {
+            isValid = this.allowEditCheckFailed(fieldPName(PWB2B_SalesOrderHeaderV2Entity, WillAutomaticInventoryReservationConsiderBatchAttributes));
+        }
+
+        if (!isValid)
+        {
+            _dataSourceCtx.throwValidateWriteFailed();
+        }
+    }
+
+    private void validateWriteDataSourceSalesTable_W(DataEntityDataSourceRuntimeContext _dataSourceCtx)
+    {
+        CustParameters custParameters = CustParameters::find();
+        SalesTable_W salesTable_w = _dataSourceCtx.getBuffer() as SalesTable_W;
+
+        boolean isValid = true;
+
+        if (this.isFieldModified(fieldNum(PWB2B_SalesOrderHeaderV2Entity, IsEntryCertificateRequired))
+            && !custParameters.EntryCertificateManagementEnabled_W)
+        {
+            isValid = this.allowEditCheckFailed(fieldPName(PWB2B_SalesOrderHeaderV2Entity, IsEntryCertificateRequired));
+        }
+
+        if (this.isFieldModified(fieldNum(PWB2B_SalesOrderHeaderV2Entity, IsOwnEntryCertificateIssued))
+            && !salesTable_w.EntryCertificateRequired_W
+            && !custParameters.EntryCertificateIssuingEnabled_W)
+        {
+            isValid = this.allowEditCheckFailed(fieldPName(PWB2B_SalesOrderHeaderV2Entity, IsOwnEntryCertificateIssued));
+        }
+
+        if (!isValid)
+        {
+            _dataSourceCtx.throwValidateWriteFailed();
+        }
+    }
+
+    public void mapEntityToDataSource(DataEntityRuntimeContext _entityCtx, DataEntityDataSourceRuntimeContext _dataSourceCtx)
+    {
+        switch (_dataSourceCtx.name())
+        {
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, LogisticsPostalAddressBaseEntity):
+                if (_dataSourceCtx.isAnyEntityFieldSet(this))
+                {
+                    if(!this.DeliveryAddressLocationId && this.DeliveryAddressStreet && this.DeliveryAddressZipCode)
+                    {
+                        LogisticsPostalAddressBaseEntity addressEntity;
+
+                        addressEntity.ZipCode		= this.DeliveryAddressZipCode;
+                        addressEntity.Street		= this.DeliveryAddressStreet;
+                        addressEntity.City			= this.DeliveryAddressCity;
+                        addressEntity.StreetNumber	= this.DeliveryAddressStreetNumber;
+                        addressEntity.Description	= this.DeliveryAddressName;
+
+                        LogisticsAddressZipCode             addressZipCode          = LogisticsAddressZipCode::find(addressEntity.ZipCode);
+
+                        addressEntity.CountryRegionId = addressZipCode.CountryRegionId;
+                        addressEntity.State           = addressZipCode.State;
+                        addressEntity.County          = addressZipCode.County;
+
+                        addressEntity.insert();
+
+                        this.deliveryAddressLocationId= addressEntity.locationId;
+
+                    }
+
+                    this.TradeEntitySpecificDeliveryAddress::mapLogisticsPostalAddressBaseEntityDataSourceToEntity(_dataSourceCtx);
+                }
+
+                break;
+        }
+
+
+
+        super(_entityCtx, _dataSourceCtx);
+
+        switch (_dataSourceCtx.name())
+        {
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, SalesTable):
+
+                SalesTable salesTable = _dataSourceCtx.getBuffer();
+
+                // Setting the values here so the defaulting in the <c>initValue_Server</c> method in <c>SalesTable</c> is not used.
+                // Table extension defaulting on SalesTable ensures that values set are not overridden if they are marked as set, so if the below 2 fields
+                // are set on the entity (even if they have no value), then the corresponding SFKs on the sales table should also be marked as set, and the
+                // entity framework is not doing this today (Dynamics: Bug 3667212).
+                salesTable.fieldState(fieldNum(SalesTable, WorkerSalesTaker), this.fieldState(fieldNum(PWB2B_SalesOrderHeaderV2Entity, OrderTakerPersonnelNumber)));
+                salesTable.fieldState(fieldNum(SalesTable, WorkerSalesResponsible), this.fieldState(fieldNum(PWB2B_SalesOrderHeaderV2Entity, OrderResponsiblePersonnelNumber)));
+
+                SalesParameters     salesParameters = SalesParameters::find();
+                salesTable.SalesPoolId              = salesParameters.SalesPoolId;
+                salesTable.Reservation              = salesParameters.Reservation;
+
+
+                if (this.isFieldSet(fieldNum(PWB2B_SalesOrderHeaderV2Entity, CreditNoteReasonCode)))
+                {
+                    DataEntityDataSourceRuntimeContext dataSourceCtx = _entityCtx.getRuntimeContextByName(dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, CreditNoteReasonTableRef));
+
+                    if (this.CreditNoteReasonCode)
+                    {
+                        salesTable.editReasonCode(true, this.CreditNoteReasonCode);
+
+                        ReasonTableRef reasonTableRef = ReasonTableRef::find(salesTable.CreditNoteReasonCode);
+
+                        if (!reasonTableRef.validateField(fieldNum(ReasonTableRef,Reason)))
+                        {
+                            throw error(strfmt("@ApplicationFoundation:DataEntitiesDataSourceValidateFieldFailed", fieldStr(PWB2B_SalesOrderHeaderV2Entity, CreditNoteReasonCode)));
+                        }
+
+                        if (reasonTableRef)
+                        {
+                            dataSourceCtx.setBuffer(reasonTableRef);
+                        }
+                    }
+
+                    dataSourceCtx.setDatabaseOperation(DataEntityDatabaseOperation::None);
+                }
+
+                if (this.scopeIdentifier())
+                {
+                    // Skip creation of markup when doing data migration
+                    salesTable.SkipCreateMarkup = NoYes::Yes;
+                }
+
+                salesTable.ShippingDateConfirmed    = str2Date(this.fecha_confirmacion, 123);
+                salesTable.ReceiptDateRequested     = str2Date(this.fecha_ent, 123);
+                
+                break;
+
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, LogisticsPostalAddressBaseEntity):
+                LogisticsPostalAddressBaseEntity    postalAddressBaseEntity = _dataSourceCtx.getBuffer();
+
+                If (postalAddressBaseEntity.ZipCode)
+                {
+                    LogisticsAddressZipCode             addressZipCode          = LogisticsAddressZipCode::find(postalAddressBaseEntity.ZipCode);
+
+                    postalAddressBaseEntity.CountryRegionId = addressZipCode.CountryRegionId;
+                    postalAddressBaseEntity.State           = addressZipCode.State;
+                    postalAddressBaseEntity.County          = addressZipCode.County;
+
+                    if (postalAddressBaseEntity.Street)
+                    {
+                        postalAddressBaseEntity.Street   = postalAddressBaseEntity.Street + postalAddressBaseEntity.StreetNumber;
+                    }
+                }
+                break;
+        }
+    }
+
+    public void mapDataSourceToEntity(DataEntityRuntimeContext _entityCtx, DataEntityDataSourceRuntimeContext _dataSourceCtx)
+    {
+        super(_entityCtx, _dataSourceCtx);
+
+        switch (_dataSourceCtx.name())
+        {
+            case dataEntityDataSourceStr(PWB2B_SalesOrderHeaderV2Entity, SalesTable):
+                SalesTable salesTable = _dataSourceCtx.getBuffer();
+
+
+
+                if (this.IsExportSale && !ExportSalesOrder::existSalesOrder(this.SalesOrderNumber))
+                {
+                    ExportSalesOrder::createFromSalesOrder(this.SalesOrderNumber);
+                }
+                if (!this.IsExportSale && ExportSalesOrder::existSalesOrder(this.SalesOrderNumber))
+                {
+                    ExportSalesOrder::DeleteBySalesOrder(this.SalesOrderNumber);
+                }
+
+                this.defaultDeliveryAddressDescription();
+
+                this.TradeEntitySpecificDeliveryAddress::mapSavedPostalAddressToEntity(_entityCtx,  salesTable.DeliveryPostalAddress);
+
+                TMSSalesTable tmsSalesTable = TMSSalesTable::find(this.SalesOrderNumber);
+                this.ShippingCarrierId = tmsSalesTable.CarrierCode;
+                this.ShippingCarrierServiceId = tmsSalesTable.CarrierServiceCode;
+                this.TransportationModeId = tmsSalesTable.ModeCode;
+
+                this.ConfirmedShippingDate      = str2Date(this.fecha_confirmacion, 123);
+                this.RequestedReceiptDate       = str2Date(this.fecha_ent, 123);
+
+                //PW RGB 01/08/2019 - B2B_Interface - Incidencias pruebas
+                this.RequestedShippingDate      = str2Date(this.fecha_confirmacion, 123);
+                //PW RGB FIN
+
+                this.SalesOrderOriginCode       = PWB2BParameters::find().SalesOriginId;
+
+                break;
+        }
+    }
+
+    public boolean validateWrite()
+    {
+        if (this.RecId)
+        {
+            if (ReverseChargeParameters_W::find().Enabled)
+            {
+                return checkFailed("@SCM:SalesOrderHeaderEntityDoesNotSupportUpdatesWhenReverseChargesAreEnabled");
+            }
+
+            if (RetailParameters::isRetailEnabledAndInUse()
+                && RetailSalesTable::find(this.SalesOrderNumber).RetailChannel)
+            {
+                return checkFailed("@SCM:SalesOrderHeaderEntityDoesNotSupportUpdatesOfRetailOrders");
+            }
+
+            if (!SalesTable::find(this.SalesOrderNumber).checkUpdate(true, true, true))
+            {
+                return false;
+            }
+
+
+        }
+
+        return super();
+    }
+
+    public boolean validateDelete()
+    {
+        if (!SalesTable::find(this.SalesOrderNumber).type().checkDelete(true, true))
+        {
+            return false;
+        }
+
+        return super();
+    }
+
+    // This method implements the interface defined by <c>TradeEntitySpecificDeliveryAddress</c>
+    public RecId deliveryAddressPartyRecId()
+    {
+        return CustTable::find(this.OrderingCustomerAccountNumber).Party;
+    }
+
+    private static str isDeliveryAddressOrderSpecificComputedColumnDefinition()
+    {
+        // The <c>IsDeliveryAddressOrderSpecific</c> field is only designed for import scenarios
+        // so we will always return 'No' for export scnearios to save performance.
+        return SysComputedColumn::returnLiteral(NoYes::No);
+    }
+
+    private boolean allowEditCheckFailed(FieldLabel _fieldLabel)
+    {
+        return checkFailed(strFmt("@ApplicationFoundation:DataEntitiesNoAllowEdit", _fieldLabel));
+    }
+
+    private boolean isFieldModified(FieldId _fieldId)
+    {
+        return DataEntityDataSourceRuntimeContextAppSuite_Extension::isFieldModified(this, _fieldId);
+    }
+
+    private boolean checkFieldsAreNotModified(List _fieldIds)
+    {
+        var enumerator = _fieldIds.getEnumerator();
+        boolean result = true;
+
+        while (enumerator.moveNext())
+        {
+            FieldId fieldId = enumerator.current();
+            if (this.isFieldModified(fieldId))
+            {
+                result = this.allowEditCheckFailed(fieldId2PName(tableNum(PWB2B_SalesOrderHeaderV2Entity), fieldId));
+            }
+        }
+
+        return result;
+    }
+
+    public static str computeExportSales()
+    {
+        TableName viewName = tableStr(PWB2B_SalesOrderHeaderV2Entity);
+
+        return SysComputedColumn::if(
+            SysComputedColumn::isNullExpression(
+                SysComputedColumn::comparisonField(viewName, identifierStr(ExportSalesOrder), fieldStr(ExportSalesOrder, RecId))),
+            SysComputedColumn::returnLiteral(NoYes::No),
+            SysComputedColumn::returnLiteral(NoYes::Yes));
+    }
+
+    public static Query defaultCTQuery()
+    {
+        Query salesOrderHeaderQuery = new Query();
+
+        var salesTableDS = salesOrderHeaderQuery.addDataSource(tableNum(SalesTable));
+
+        var custDirectDebitMandateDS = salesTableDS.addDataSource(tableNum(CustDirectDebitMandate));
+        custDirectDebitMandateDS.joinMode(JoinMode::OuterJoin);
+        custDirectDebitMandateDS.relations(true);
+
+        var orderResponsibleWorkerDS = salesTableDS.addDataSource(tableNum(HcmWorker));
+        orderResponsibleWorkerDS.joinMode(JoinMode::OuterJoin);
+        orderResponsibleWorkerDS.addLink(fieldNum(SalesTable, WorkerSalesResponsible), fieldNum(HcmWorker, RecId));
+
+        var orderTakerWorkerDS = salesTableDS.addDataSource(tableNum(HcmWorker));
+        orderTakerWorkerDS.joinMode(JoinMode::OuterJoin);
+        orderTakerWorkerDS.addLink(fieldNum(SalesTable, WorkerSalesTaker), fieldNum(HcmWorker, RecId));
+
+        var dimensionSetEntityDS = salesTableDS.addDataSource(tableNum(DimensionAttributeValueSet));
+        dimensionSetEntityDS.joinMode(JoinMode::OuterJoin);
+        dimensionSetEntityDS.addLink(fieldNum(SalesTable, DefaultDimension), fieldNum(DimensionAttributeValueSet, RecId));
+  
+        var salesTableWDS = salesTableDS.addDataSource(tableNum(SalesTable_W));
+        salesTableWDS.joinMode(JoinMode::OuterJoin);
+        salesTableWDS.addLink(fieldNum(SalesTable, RecId), fieldNum(SalesTable_W, SalesTable));
+
+        var tmsSalesTableDS = salesTableDS.addDataSource(tableNum(TMSSalesTable));
+        tmsSalesTableDS.joinMode(JoinMode::OuterJoin);
+        tmsSalesTableDS.addLink(fieldNum(SalesTable, SalesId), fieldNum(TMSSalesTable, SalesId));
+
+        LogisticsPostalAddressBaseEntityChangeTrackingHelper::addPostalAddressBasedOnAddressRecIdLink(salesTableDS, fieldNum(SalesTable, DeliveryPostalAddress));
+
+        var creditNoteReasonDS = salesTableDS.addDataSource(tableNum(ReasonTableRef));
+        creditNoteReasonDS.joinMode(JoinMode::OuterJoin);
+        creditNoteReasonDS.addLink(fieldNum(SalesTable, CreditNoteReasonCode), fieldNum(ReasonTableRef, RecId));
+
+        var exportSalesOrderDS = salesTableDS.addDataSource(tableNum(ExportSalesOrder));
+        exportSalesOrderDS.joinMode(JoinMode::OuterJoin);
+        exportSalesOrderDS.addLink(fieldnum(SalesTable, SalesId), fieldNum(ExportSalesOrder, SalesId));
+
+        var salesTableSymbolDS = salesTableDS.addDataSource(tableNum(SalesTableSymbol));
+        salesTableSymbolDS.joinMode(JoinMode::OuterJoin);
+        salesTableSymbolDS.addLink(fieldNum(SalesTable, RecId), fieldNum(SalesTableSymbol, SalesTable));
+
+        var bankConstantSymbolDS = salesTableSymbolDS.addDataSource(tableNum(BankConstantSymbol));
+        bankConstantSymbolDS.joinMode(JoinMode::OuterJoin);
+        bankConstantSymbolDS.addLink(fieldNum(SalesTableSymbol, BankConstantSymbol), fieldNum(BankConstantSymbol, RecId));
+
+        var salesTableBRDS = salesTableDS.addDataSource(tableNum(SalesTable_BR));
+        salesTableBRDS.joinMode(JoinMode::OuterJoin);
+        salesTableBRDS.addLink(fieldNum(SalesTable, RecId), fieldNum(SalesTable_BR, SalesTable));
+
+        var salesPurchOpTypeBRDS = salesTableBRDS.addDataSource(tableNum(SalesPurchOperationType_BR));
+        salesPurchOpTypeBRDS.joinMode(JoinMode::OuterJoin);
+        salesPurchOpTypeBRDS.addLink(fieldNum(SalesTable_BR, SalesPurchOperationType_BR), fieldNum(SalesPurchOperationType_BR, RecId));
+
+        var fiscalDocTypeBRDS = salesTableBRDS.addDataSource(tableNum(FiscalDocumentType_BR));
+        fiscalDocTypeBRDS.joinMode(JoinMode::OuterJoin);
+        fiscalDocTypeBRDS.addLink(fieldNum(SalesTable_BR, FiscalDocumentType_BR), fieldNum(FiscalDocumentType_BR, RecId));
+
+        var custDefaultLocationDS = salesTableDS.addDataSource(tableNum(CustDefaultLocation));
+        custDefaultLocationDS.joinMode(JoinMode::OuterJoin);
+        custDefaultLocationDS.addLink(fieldNum(SalesTable, InvoiceAccount), fieldNum(CustDefaultLocation,AccountNum));
+
+        var dirPartyLocationRoleDS = custDefaultLocationDS.addDataSource(tableNum(DirPartyLocationRole));
+        dirPartyLocationRoleDS.addLink(fieldNum(CustDefaultLocation, PartyLocationRole), fieldNum(DirPartyLocationRole, RecId));
+
+        var logisticsLocationRoleDS = dirPartyLocationRoleDS.addDataSource(tableNum(LogisticsLocationRole));
+        logisticsLocationRoleDS.addLink(fieldNum(DirPartyLocationRole, LocationRole), fieldNum(LogisticsLocationRole, RecId));
+
+        var dirPartyLocationDS = dirPartyLocationRoleDS.addDataSource(tableNum(DirPartyLocation));
+        dirPartyLocationDS.addLink(fieldNum(DirPartyLocationRole, PartyLocation), fieldNum(DirPartyLocation, RecId));
+        
+        var LogisticsPostalAddress = dirPartyLocationDS.addDataSource(tableNum(LogisticsPostalAddress));
+        LogisticsPostalAddress.addLink(fieldNum(DirPartyLocation, Location), fieldNum(LogisticsPostalAddress, Location));
+        
+        var salesOrderTotalsDS = salesTableDS.addDataSource(tableNum(SalesOrderTotals));
+        salesOrderTotalsDS.joinMode(JoinMode::OuterJoin);
+        salesOrderTotalsDS.addLink(fieldNum(SalesTable, SalesId), fieldNum(SalesOrderTotals, SalesId));
+
+        var transportDocDS = salesTableDS.addDataSource(tableNum(TransportationDocument));
+        transportDocDS.joinMode(JoinMode::OuterJoin);
+        transportDocDS.addLink(fieldNum(SalesTable, TransportationDocument), fieldNum(TransportationDocument, RecId));
+
+        return salesOrderHeaderQuery;
+    }
+
+    public void defaultRow()
+    {
+        if (this.SalesOrderNumber == '')
+        {
+            NumberSeq   numberSeq   = NumberSeq::newGetNum(SalesParameters::numRefSalesId());
+            numberSeq.used();
+
+            this.SalesOrderNumber   = numberSeq.num();
+        }
+
+        if (!this.SalesType)
+        {
+            this.SalesType          = SalesType::Journal;
+        }
+
+        //this.defaultDeliveryAddressFields();
+
+        super();
+    }
+
+    /// <summary>
+    /// Executes the logic for updating salestable
+    /// </summary>
+    /// <param name="_dmfDefinitionGroupExecution">
+    /// The definition group that should be processed.
+    /// </param>
+    public static void postTargetProcess(
+        DMFDefinitionGroupExecution     _dmfDefinitionGroupExecution)
+    {
+        if (_dmfDefinitionGroupExecution.StagingStatus == DMFBatchJobStatus::Finished)
+        {
+            PWB2B_SalesOrderHeaderV2Staging     salesHeaderStaging;
+            SalesTable                          salesTable;
+            ttsbegin;
+
+            while select forupdate salesTable
+                join salesHeaderStaging
+                where salesHeaderStaging.SalesOrderNumber   == salesTable.SalesId
+                   && salesHeaderStaging.DefinitionGroup    == _dmfDefinitionGroupExecution.DefinitionGroup
+                   && salesHeaderStaging.ExecutionId        == _dmfDefinitionGroupExecution.ExecutionId
+                   && salesHeaderStaging.TransferStatus     == DMFTransferStatus::Completed
+            {
+                salesTable.updatePWB2BInterface();
+                salesTable.Update();
+
+                if (SalesTable.PWB2BStatus == PWB2BStatus::Confirmed)
+                {
+                    SalesFormLetter salesFormLetter = SalesFormLetter::construct(DocumentStatus::Confirmation);
+                    salesFormLetter.update(salesTable);
+                }
+            }
+
+            ttscommit;
+        }
+    }
+
+    /// <summary>
+    ///
+    /// </summary>
+    public void postLoad()
+    {
+        const char sStr = "S";
+        super();
+
+        SalesTable  salesTable = SalesTable::find(this.SalesOrderNumber);
+
+        if (salesTable)
+        {
+            str dateStr     = date2Str(DateTimeUtil::date(salesTable.CreatedDateTime), 123, 2, 0, 2, 0, 4);
+            str timeStr     = time2Str(DateTimeUtil::time(SalesTable.CreatedDateTime), TimeSeparator::Space, TimeFormat::Hour24);
+            str curDateTime = dateStr+timeStr;
+            curDateTime     = strRem(curDateTime, " ");
+
+            this.fecha_hora         = curDateTime;
+            this.cod_usu            = SalesTable.CreatedBy;
+            this.cod_rep            = this.OrderResponsiblePersonnelNumber;
+            this.StatusWeb          = SalesTable::getStatusWeb(SalesTable.PWB2BStatus);
+            this.lin_com            = PWB2BParameters::find().LineComSales;
+            this.fecha_ent          = this.getFormatDate(this.ConfirmedReceiptDate ? this.ConfirmedReceiptDate : this.RequestedReceiptDate);
+
+            if (!this.fecha_confirmacion && this.ConfirmedShippingDate)
+            {
+                this.fecha_confirmacion = this.getFormatDate(this.ConfirmedShippingDate);
+            }
+            if (!this.fec_ped)
+            {
+                this.fec_ped        = this.getFormatDate(DateTimeUtil::date(this.CreatedDateTime));
+            }
+
+			// IVT 11/02/2020 Añadir nombre de almacén a campo nuevo
+            this.InventLocationDescription	= InventLocation::find(this.DefaultShippingWarehouseId).Name;
+
+			// IVT 11/02/2020 A petición de Felix siempre será valor S
+            this.primario_sn		= sStr;
+        }
+    }
+
+    public str getFormatDate(TransDate  _transDate,
+                             int        _separator  = DateSeparator::Slash)
+    {
+        return date2Str(_transDate, 123, DateDay::Digits2, _separator, DateMonth::Digits2, _separator, DateYear::Digits4);
+    }
+
+}

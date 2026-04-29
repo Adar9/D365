@@ -1,0 +1,29 @@
+class ARGRenewCouponController extends SysOperationServiceController
+{
+    protected void new()
+    {
+        super(classStr(ARGRenewCouponService), methodStr(ARGRenewCouponService, processRecords), SysOperationExecutionMode::Synchronous);
+    }
+
+    public ClassDescription defaulCaption()
+    {
+        return "@ARGVitro_Label:AV0006";
+    }
+
+    public static ARGRenewCouponController construct(SysOperationExecutionMode _executionMode = SysOperationExecutionMode::Synchronous)
+    {
+        ARGRenewCouponController controller;
+        controller = new ARGRenewCouponController();
+        controller.parmExecutionMode(_executionMode);
+        return controller;
+    }
+
+    public static void main(Args _args)
+    {
+        ARGRenewCouponController controller;
+        controller = ARGRenewCouponController::construct();
+        controller.parmArgs(_args);
+        controller.startOperation();
+    }
+
+}

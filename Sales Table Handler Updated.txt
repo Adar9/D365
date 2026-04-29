@@ -1,0 +1,52 @@
+class ARGSalesTable_Table_Handler
+{
+    
+    /// <summary>
+    ///
+    /// </summary>
+    /// <param name="sender"></param>
+    /// <param name="e"></param>
+    [DataEventHandler(tableStr(SalesTable), DataEventType::Updated)]
+    public static void SalesTable_onUpdated(Common sender, DataEventArgs e)
+    {
+        /*MarkupTrans                 markupTrans;
+        System.ArgumentException    ex;
+        ARGLogTable                 argLogTable;
+        
+        SalesTable  salesTable = sender as SalesTable;
+
+        argLogTable.clear();
+    
+        try
+        {
+            ttsBegin;
+
+            while select forUpdate markupTrans
+            where markupTrans.TransTableId == tableNum(SalesTable)
+               && markupTrans.TransRecId   == salesTable.RecId
+               && markupTrans.MarkupAutoTableRecId == 0
+                {
+                    markupTrans.Value = 0;
+                    markupTrans.update();
+
+                    argLogTable.RefTableId  = tableNum(SalesTable);
+                    argLogTable.RefRecId    = salesTable.RecId;
+                    argLogTable.Message     = "The record was updated with the value 0";
+
+                    argLogTable.insert();
+                }
+
+            ttsCommit;
+        }
+        catch(ex)
+        {
+            argLogTable.RefTableId  = tableNum(SalesTable);
+            argLogTable.RefRecId    = salesTable.RecId;
+            argLogTable.Message     = ex.Message;
+
+            argLogTable.insert();
+        }*/
+        
+    }
+
+}
